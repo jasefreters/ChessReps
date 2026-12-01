@@ -8,6 +8,7 @@ import { SAMPLES } from './samples.js';
 import { loadOpenings, searchOpenings, numbered, guessColor } from './library.js';
 import { isDue } from './srs.js';
 import { PRESETS, buildPreset, mergeInto, trimExisting } from './presets.js';
+import { CUSTOM } from './custom.js';
 import { createTactics } from './tactics.js';
 import { play, soundOn, setSound } from './sound.js';
 
@@ -212,6 +213,14 @@ function renderHome() {
     </div>
     <ul class="rep-list" id="preset-list">${PRESETS.map((p) => presetRow(p, null)).join('')}</ul>
 
+    <div class="section-head">
+      <h2 class="section-title">Custom</h2>
+      <p class="hint">Repertoires built from your own PGN files. Adding one again later pulls in any new lines without losing progress.</p>
+    </div>
+    ${CUSTOM.length
+      ? `<ul class="rep-list" id="custom-list">${CUSTOM.map(customRow).join('')}</ul>`
+      : '<p class="empty">No custom repertoires yet.</p>'}
+
     <div class="home-tools">
       <form id="new-rep-form" class="card form" autocomplete="off">
         <h2>New repertoire</h2>
@@ -330,6 +339,63 @@ async function fillPresets() {
       list.innerHTML = "<li class=\"empty\">The opening library couldn't be loaded. Check your connection and reload the page.</li>";
     }
   }
+}
+
+// ---------------------------------------------------------------- custom repertoires
+
+const customCache = {};
+
+function customData(c) {
+  if (!customCache[c.id]) {
+    const rep = R.createRepertoire({ name: c.name, color: c.color });
+    const res = importPgn(rep, c.pgn || '');
+    customCache[c.id] = { rep, lines: R.lines(rep).length, positions: R.stats(rep).positions, errors: res.errors };
+  }
+  return customCache[c.id];
+}
+
+function customRow(c) {
+  const d = customData(c);
+  const existing = data.repertoires.find((r) => r.presetId === `custom:${c.id}`) || null;
+  let missing = 0;
+  if (existing) {
+    for (const [key, node] of Object.entries(d.rep.nodes)) {
+      for (const san of Object.keys(node.moves)) if (!existing.nodes[key]?.moves[san]) missing++;
+    }
+  }
+  const action = !existing
+    ? `<button class="btn primary" type="button" data-act="custom-add" data-id="${esc(c.id)}">Add to my repertoires</button>`
+    : missing
+      ? `<button class="btn primary" type="button" data-act="custom-add" data-id="${esc(c.id)}">Add ${plural(missing, 'new move')}</button>`
+      : `<a class="btn" href="#lines-${existing.id}">Added · Lines</a>`;
+  return `
+  <li class="rep preset">
+    <div class="rep-main">
+      ${sideChip(c.color)}
+      <h3>${esc(c.name)}</h3>
+      ${c.description ? `<p class="hint">${esc(c.description)}</p>` : ''}
+      <p class="meta"><span>${plural(d.lines, 'line')}</span><span>${plural(d.positions, 'move')} for you to learn</span></p>
+    </div>
+    <div class="rep-actions">${action}</div>
+  </li>`;
+}
+
+function addCustom(id) {
+  const c = CUSTOM.find((x) => x.id === id);
+  if (!c) return;
+  const d = customData(c);
+  let rep = data.repertoires.find((r) => r.presetId === `custom:${c.id}`);
+  if (rep) {
+    toast(`Added ${plural(mergeInto(rep, d.rep), 'new move')} to ${rep.name}`);
+  } else {
+    rep = R.createRepertoire({ name: c.name, color: c.color });
+    rep.presetId = `custom:${c.id}`;
+    mergeInto(rep, d.rep);
+    data.repertoires.push(rep);
+    toast(`Added ${c.name}: ${plural(R.stats(rep).positions, 'move')} to learn`);
+  }
+  persist();
+  renderHome();
 }
 
 async function addPreset(id) {
@@ -961,6 +1027,7 @@ const actions = {
   end: () => finish(),
 
   'op-pick': (el) => pickOpening(el.dataset.target, Number(el.dataset.idx)),
+  'custom-add': (el) => addCustom(el.dataset.id),
   'preset-add': (el) => {
     el.disabled = true;
     addPreset(el.dataset.id);
