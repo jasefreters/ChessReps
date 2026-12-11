@@ -876,7 +876,7 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
     const sol = await analyse(p.fen, { movetime: 300, searchmoves: [first] });
     const bs = val(best);
     const ss = val(sol);
-    if (ss >= bs - 150 || (sol.mate > 0) || (ss >= 250 && !(best.mate > 0))) return { ok: true };
+    if (ss >= bs - 150 || (sol.mate > 0) || (ss >= 300 && !(best.mate > 0 && best.mate <= 3))) return { ok: true };
     return { ok: false, reason: `Stockfish rates ${sanOf(first)} at ${txt(sol)}; the best move is ${sanOf(best.best)} (${txt(best)}).` };
   }
 
