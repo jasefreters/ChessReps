@@ -29,6 +29,10 @@ you miss come back sooner.
   reply; your own repertoires use the order of the moves). Training teaches
   three lines at a time until they're memorised, then offers the next three.
   The Lines page lists every line with its status and a Practise button.
+- **Stockfish**: an analysis bar on puzzles (off while solving, on once a
+  puzzle is finished, or switch it on any time) and an optional engine check
+  when importing puzzle documents that leaves out solutions that aren't the
+  best move. Stockfish 17.1 lite runs in the browser (`engine/`, GPL-3.0).
 - **Training**: new moves are shown with an arrow first, then quizzed. Due
   moves are drilled inside real lines, with the opponent steering toward the
   branches you need to practise. Wrong moves can be retried, with a hint or

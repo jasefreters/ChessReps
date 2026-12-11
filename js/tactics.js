@@ -7,6 +7,7 @@ import { Board } from './board.js';
 import { PIECES } from './pieces.js';
 import { play } from './sound.js';
 import { readDocx, findPuzzles } from './docimport.js';
+import { analyse, stop as stopEngine, whiteScore } from './engine.js';
 
 let setsPromise = null;
 function loadSets() {
@@ -112,6 +113,8 @@ export function createTactics(ctx) {
 
   function cleanup() {
     if (s && s.timer) clearTimeout(s.timer);
+    if (s && s.evalTimer) clearTimeout(s.evalTimer);
+    stopEngine();
     s = null;
     board = null;
   }
@@ -154,6 +157,7 @@ export function createTactics(ctx) {
         <label class="btn file-btn">Import a file<input type="file" id="mp-import" accept=".docx,.txt,.pgn,.json" hidden></label>
         ${mine.length ? `<button class="btn ghost" type="button" data-tac="mp-export">Export</button>` : ''}
       </div>
+      <label class="check-line"><input type="checkbox" id="mp-engine" ${engineCheckPref() ? 'checked' : ''}> Check solutions with Stockfish when importing (slower, leaves out solutions that aren't the best move)</label>
       <p class="hint">Import a file: a Word (.docx), text or PGN document with "Puzzle N", "FEN:", "Solution:" and optional "Pattern:" and last-move lines, or a file made with Export. Each document becomes its own set; puzzles whose position or solution can't be checked are left out.</p>
       ${mine.length ? `<p class="hint">${mine.length} added · ${mineProg.solved} solved</p>` : ''}
       <p class="form-msg" id="mp-msg" role="status"></p>
@@ -225,7 +229,13 @@ export function createTactics(ctx) {
 
     app.innerHTML = `
     <section class="workspace">
-      <div class="board-col"><div id="board" class="board-host"></div></div>
+      <div class="board-col">
+        <div id="evalbar" class="evalbar" hidden>
+          <div class="evalbar-track" aria-hidden="true"><span class="evalbar-white"></span></div>
+          <p class="evalbar-text"><strong id="eval-score">…</strong> <span id="eval-best">Stockfish is thinking</span></p>
+        </div>
+        <div id="board" class="board-host"></div>
+      </div>
       <aside class="panel" id="pz-panel" aria-live="polite"></aside>
     </section>`;
     board = new Board(document.getElementById('board'), {
@@ -234,7 +244,7 @@ export function createTactics(ctx) {
     });
     const prog = getData().puzzleProgress;
     const firstOpen = puzzles.findIndex((p) => !prog[p.id]);
-    s = { kind: 'player', setId, name, blurb, puzzles, i: firstOpen < 0 ? 0 : firstOpen, timer: null };
+    s = { kind: 'player', setId, name, blurb, puzzles, i: firstOpen < 0 ? 0 : firstOpen, timer: null, engineUser: false, engineOn: false };
     startPuzzle();
   }
 
@@ -244,7 +254,9 @@ export function createTactics(ctx) {
     Object.assign(s, {
       p, chess: new Chess(p.fen), idx: 0, mistakes: 0, hinted: false, shown: false,
       done: false, awaiting: false, played: [], lastMove: null, confirmRemove: false,
+      engineOn: s.engineUser, evalFen: null,
     });
+    showEvalBar();
     s.userColor = p.lead ? (s.chess.turn() === 'w' ? 'b' : 'w') : s.chess.turn();
     board.marks = {};
     board.setArrows([]);
@@ -323,6 +335,8 @@ export function createTactics(ctx) {
     const result = s.shown ? 'shown' : s.mistakes || s.hinted ? 'helped' : 'clean';
     record(result);
     if (result !== 'shown') play('success');
+    // Turn the analysis bar on once the puzzle is finished.
+    if (!s.engineOn) { s.engineOn = true; showEvalBar(); }
     const title = { clean: 'Solved first try', helped: 'Solved', shown: 'Solution' }[result];
     setStatus(title, solutionText(s.p), result === 'shown' ? 'done' : 'good');
   }
@@ -366,9 +380,62 @@ export function createTactics(ctx) {
     renderPanel();
   }
 
+  // ------------------------------------------------------------ analysis bar
+
+  function showEvalBar() {
+    const bar = document.getElementById('evalbar');
+    if (!bar || !s) return;
+    bar.hidden = !s.engineOn;
+    if (!s.engineOn) { stopEngine(); s.evalFen = null; }
+  }
+
+  function evalSoon() {
+    if (!s || s.kind !== 'player' || !s.engineOn) return;
+    const fen = s.chess.fen();
+    if (fen === s.evalFen) return;
+    s.evalFen = fen;
+    clearTimeout(s.evalTimer);
+    s.evalTimer = setTimeout(() => runEval(fen), 150);
+  }
+
+  function runEval(fen) {
+    const token = (s.evalToken = (s.evalToken || 0) + 1);
+    const turn = fen.split(' ')[1];
+    const scoreEl = document.getElementById('eval-score');
+    const bestEl = document.getElementById('eval-best');
+    const fill = document.querySelector('.evalbar-white');
+    const show = (info) => {
+      if (!s || s.evalToken !== token || !scoreEl) return;
+      const w = whiteScore(info, turn);
+      const mate = info.mate !== null && info.mate !== undefined;
+      const pct = mate ? (w > 0 ? 100 : 0) : 100 / (1 + Math.exp(-w / 250));
+      fill.style.width = `${pct.toFixed(1)}%`;
+      scoreEl.textContent = mate ? `${w > 0 ? '' : '-'}M${Math.abs(info.mate)}` : `${w > 0 ? '+' : ''}${(w / 100).toFixed(1)}`;
+      let best = '';
+      try {
+        const u = info.pv && info.pv[0];
+        if (u) best = new Chess(fen).move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }).san;
+      } catch { /* position changed */ }
+      bestEl.textContent = best ? `Best: ${best} · depth ${info.depth}` : `depth ${info.depth || 0}`;
+    };
+    stopEngine();
+    if (new Chess(fen).isGameOver()) {
+      scoreEl.textContent = new Chess(fen).isCheckmate() ? '#' : '½';
+      bestEl.textContent = new Chess(fen).isCheckmate() ? 'Checkmate' : 'Game over';
+      fill.style.width = new Chess(fen).isCheckmate() ? (turn === 'w' ? '0%' : '100%') : '50%';
+      return;
+    }
+    scoreEl.textContent = '…';
+    bestEl.textContent = 'Stockfish is thinking';
+    analyse(fen, { movetime: 1500, onInfo: show }).then(show).catch(() => {
+      if (s && s.evalToken === token && bestEl) bestEl.textContent = "The engine couldn't start on this device.";
+    });
+  }
+
   function renderPanel() {
     const panel = document.getElementById('pz-panel');
     if (!panel || !s || s.kind !== 'player') return;
+    setTimeout(evalSoon, 0);
     const n = s.puzzles.length;
     const pr = progressFor(s.puzzles.map((p) => p.id));
     const res = getData().puzzleProgress[s.p.id];
@@ -397,6 +464,7 @@ export function createTactics(ctx) {
       </div>
       <div class="row">
         <button class="btn ghost" type="button" data-tac="prev" ${n > 1 ? '' : 'disabled'}>← Previous puzzle</button>
+        <button class="btn ${s.engineOn ? '' : 'ghost'}" type="button" data-tac="engine" aria-pressed="${s.engineOn}">Engine: ${s.engineOn ? 'on' : 'off'}</button>
         ${String(s.p.id).startsWith('my-') ? `<button class="btn ${s.confirmRemove ? 'danger' : 'ghost'}" type="button" data-tac="remove-mine">${s.confirmRemove ? 'Confirm: remove this puzzle' : 'Remove this puzzle'}</button>` : ''}
       </div>
       ${s.done && weaknessOf(s.p) ? `
@@ -793,6 +861,25 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
 
   // ------------------------------------------------------------ puzzle sets (imported documents)
 
+  function engineCheckPref() {
+    try { return localStorage.getItem('book-moves:engine-check') !== 'off'; } catch { return true; }
+  }
+
+  /** Is the solution's first move the best (or as good as the best)? */
+  async function engineVerdict(p) {
+    const first = p.line[0];
+    const sanOf = (u) => { try { return new Chess(p.fen).move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }).san; } catch { return u; } };
+    const val = (r) => (r.mate !== null && r.mate !== undefined ? (r.mate > 0 ? 100000 - r.mate : -100000 - r.mate) : r.cp || 0);
+    const txt = (r) => (r.mate !== null && r.mate !== undefined ? `mate in ${Math.abs(r.mate)}${r.mate < 0 ? ' for the opponent' : ''}` : `${r.cp > 0 ? '+' : ''}${((r.cp || 0) / 100).toFixed(1)}`);
+    const best = await analyse(p.fen, { movetime: 300 });
+    if (best.best === first) return { ok: true };
+    const sol = await analyse(p.fen, { movetime: 300, searchmoves: [first] });
+    const bs = val(best);
+    const ss = val(sol);
+    if (ss >= bs - 150 || (sol.mate > 0) || (ss >= 250 && !(best.mate > 0))) return { ok: true };
+    return { ok: false, reason: `Stockfish rates ${sanOf(first)} at ${txt(sol)}; the best move is ${sanOf(best.best)} (${txt(best)}).` };
+  }
+
   function setsHtml(mine) {
     const sets = new Map();
     for (const p of mine) if (p.setId) {
@@ -881,6 +968,7 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
     const added = [];
     const left = [];
     let withLast = 0;
+    const checked = [];
     for (const it of items) {
       if (!it.fen || !it.solution) {
         left.push(`${it.label}: ${!it.fen ? 'no FEN' : 'no solution'}`);
@@ -891,6 +979,28 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
         left.push(`${it.label}: ${res.error}`);
         continue;
       }
+      checked.push({ it, res });
+    }
+    // Optional engine check: leave out puzzles whose first move isn't the best (or close to it).
+    let engineNote = '';
+    const useEngine = document.getElementById('mp-engine') ? document.getElementById('mp-engine').checked : engineCheckPref();
+    let keep = checked;
+    if (useEngine && checked.length) {
+      keep = [];
+      try {
+        for (let i = 0; i < checked.length; i++) {
+          if (msg) msg.textContent = `Checking solutions with Stockfish… ${i + 1} of ${checked.length}`;
+          const v = await engineVerdict(checked[i].res.puzzle);
+          if (v.ok) keep.push(checked[i]);
+          else left.push(`${checked[i].it.label}: ${v.reason}`);
+        }
+        engineNote = ' Solutions checked with Stockfish.';
+      } catch {
+        keep = checked;
+        engineNote = " The engine couldn't start on this device, so solutions weren't engine-checked.";
+      }
+    }
+    for (const { it, res } of keep) {
       const id = `my-${Math.random().toString(36).slice(2, 10)}`;
       data.myPuzzles.push({ id, ...res.puzzle, set: setName, setId, created: Date.now() });
       const prev = oldProgress.get(`${res.puzzle.fen}|${res.puzzle.line.join(' ')}`);
@@ -898,13 +1008,14 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
       if (res.puzzle.last) withLast++;
       added.push(res.notes.length ? `${it.label} (${res.notes.join('; ')})` : it.label);
     }
+    if (msg) msg.textContent = '';
     if (added.length) persist();
     s = {
       kind: 'index',
       report: `
       <div class="card import-report">
         <p><strong>${esc(setName)}:</strong> ${plural(added.length, 'puzzle')} ${old.length ? 'updated' : 'added'}${left.length ? `, ${left.length} left out because they couldn't be checked` : ''}.
-          Previous move shown on ${withLast} of ${added.length}.</p>
+          Previous move shown on ${withLast} of ${added.length}.${engineNote}</p>
         ${added.length ? `<p><a class="btn primary" href="#puzzles-set-${esc(setId)}">Practise this set</a></p>` : ''}
         ${left.length ? `<details><summary>Left out (${left.length})</summary><ul class="paste-report">${left.map((x) => `<li class="bad">${esc(x)}</li>`).join('')}</ul></details>` : ''}
         ${added.some((x) => x.includes('(')) ? `<details><summary>Added with notes</summary><ul class="paste-report">${added.filter((x) => x.includes('(')).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
@@ -993,6 +1104,12 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
       renderEditorPanel();
     },
     'pp-add': () => addPasted(),
+    engine: () => {
+      s.engineOn = !s.engineOn;
+      s.engineUser = s.engineOn; // stays on for the next puzzles if you turned it on
+      showEvalBar();
+      renderPanel();
+    },
     'remove-mine': () => {
       if (!s.confirmRemove) { s.confirmRemove = true; renderPanel(); return; }
       const id = s.p.id;
@@ -1049,6 +1166,10 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
     if (fn && (s || ['delete', 'delete-set', 'mp-export'].includes(el.dataset.tac))) fn(el);
   });
   app.addEventListener('change', (e) => {
+    if (e.target.id === 'mp-engine') {
+      try { localStorage.setItem('book-moves:engine-check', e.target.checked ? 'on' : 'off'); } catch { /* ignore */ }
+      return;
+    }
     if (e.target.id === 'mp-import' && e.target.files && e.target.files[0]) {
       const f = e.target.files[0];
       e.target.value = '';

@@ -26,3 +26,13 @@ domain and released under the CC0 1.0 Public Domain Dedication.
 `data/puzzles.json` is a selection of 484 puzzles from the Lichess puzzle database
 (https://database.lichess.org/#puzzles), released under the CC0 1.0 Public
 Domain Dedication.
+
+## Stockfish
+
+`engine/stockfish-17.1-lite-single-03e3232.js` and `.wasm` are the
+WebAssembly build of Stockfish 17.1 (lite, single-threaded) from the
+`stockfish` npm package (https://github.com/nmrugg/stockfish.js), unmodified.
+Stockfish is free software licensed under the GNU General Public License v3;
+see `engine/COPYING.txt`. Source: https://github.com/official-stockfish/Stockfish
+and https://github.com/nmrugg/stockfish.js. It runs in a separate web worker,
+used for the puzzle analysis bar and the optional import check.
