@@ -828,5 +828,10 @@ select { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-r
 .check-line input { margin-top: 3px; }
 @media (max-width: 860px) {
   .evalbar { max-width: min(560px, calc(100svh - var(--top-h) - var(--dock-h) - 26px)); }
-  .board-col:has(.evalbar:not([hidden])) .board-host { max-width: min(560px, calc(100svh - var(--top-h) - var(--dock-h) - 66px)); }
+  .board-col:has(.evalbar) .board-host { max-width: min(560px, calc(100svh - var(--top-h) - var(--dock-h) - 66px)); }
 }
+
+.evalbar.off { visibility: hidden; }
+.evalbar { min-height: 36px; }
+.dock-count { display: inline; font: 600 0.78rem/1.6 var(--font-mono); color: var(--muted); white-space: nowrap; }
+.status-title { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }

@@ -68,7 +68,7 @@ const REPLY_DELAY = 150;
 function fromLichess(p, i, n) {
   const moves = p.moves.split(' ');
   return {
-    id: p.id, title: `Puzzle ${i + 1} of ${n}`, meta: `Rated ${p.rating}`,
+    id: p.id, title: `Puzzle ${i + 1} of ${n}`, meta: `Rated ${p.rating}`, rating: String(p.rating),
     fen: p.fen, lead: moves[0], line: moves.slice(1), url: `https://lichess.org/training/${p.id}`,
     weakness: p.weakness || null,
   };
@@ -77,7 +77,8 @@ function fromLichess(p, i, n) {
 function fromMine(p, i, n) {
   return {
     id: p.id, title: p.title || `Puzzle ${i + 1}`, meta: `${i + 1} of ${n}`, fen: p.fen, lead: null, line: p.line,
-    weakness: p.weakness || null, pattern: p.pattern || '', last: p.last || null,
+    weakness: p.weakness || null, pattern: p.pattern || '', last: p.last || null, rating: p.elo || '',
+    ...(p.elo ? { meta: `Rated ${p.elo} · ${i + 1} of ${n}` } : {}),
   };
 }
 
@@ -230,11 +231,11 @@ export function createTactics(ctx) {
     app.innerHTML = `
     <section class="workspace">
       <div class="board-col">
-        <div id="evalbar" class="evalbar" hidden>
+        <div id="board" class="board-host"></div>
+        <div id="evalbar" class="evalbar off">
           <div class="evalbar-track" aria-hidden="true"><span class="evalbar-white"></span></div>
           <p class="evalbar-text"><strong id="eval-score">…</strong> <span id="eval-best">Stockfish is thinking</span></p>
         </div>
-        <div id="board" class="board-host"></div>
       </div>
       <aside class="panel" id="pz-panel" aria-live="polite"></aside>
     </section>`;
@@ -385,7 +386,7 @@ export function createTactics(ctx) {
   function showEvalBar() {
     const bar = document.getElementById('evalbar');
     if (!bar || !s) return;
-    bar.hidden = !s.engineOn;
+    bar.classList.toggle('off', !s.engineOn); // keeps its space, so the board never moves
     if (!s.engineOn) { stopEngine(); s.evalFen = null; }
   }
 
@@ -451,7 +452,7 @@ export function createTactics(ctx) {
       ${s.blurb ? `<p class="hint">${esc(s.blurb)}</p>` : ''}
       <div class="dock">
         <div class="status tone-${s.status.tone}">
-          <p class="status-title">${esc(s.status.title)}<span class="dock-count">${s.i + 1}/${n}</span></p>
+          <p class="status-title">${esc(s.status.title)}<span class="dock-count">${s.p.rating ? `Rated ${esc(s.p.rating)} · ` : ''}${s.i + 1}/${n}</span></p>
           <p class="status-text">${esc(s.status.text)}</p>
           ${s.done && weaknessOf(s.p) ? `<p class="dock-weakness">Weakness: <strong>${esc(weaknessOf(s.p).name)}</strong></p>` : ''}
         </div>
@@ -846,6 +847,7 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
         data.myPuzzles.push({
           id: typeof p.id === 'string' ? p.id : `my-${Math.random().toString(36).slice(2, 10)}`, title: String(p.title || ''),
           weakness: p.weakness || null, pattern: p.pattern ? String(p.pattern) : '', last: typeof p.last === 'string' ? p.last : null,
+          elo: p.elo ? String(p.elo) : undefined,
           set: p.set ? String(p.set) : undefined, setId: p.setId ? String(p.setId) : undefined,
           fen: p.fen, line: p.line.map(String), created: p.created || Date.now(),
         });
@@ -1002,7 +1004,7 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
     }
     for (const { it, res } of keep) {
       const id = `my-${Math.random().toString(36).slice(2, 10)}`;
-      data.myPuzzles.push({ id, ...res.puzzle, set: setName, setId, created: Date.now() });
+      data.myPuzzles.push({ id, ...res.puzzle, ...(it.elo ? { elo: it.elo } : {}), set: setName, setId, created: Date.now() });
       const prev = oldProgress.get(`${res.puzzle.fen}|${res.puzzle.line.join(' ')}`);
       if (prev) data.puzzleProgress[id] = prev;
       if (res.puzzle.last) withLast++;

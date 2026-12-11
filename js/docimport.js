@@ -105,9 +105,11 @@ export function findPuzzles(text) {
     if (!line) continue;
     const head = /^Puzzle\s+(\d+)\b/i.exec(line);
     if (head) {
-      cur = { label: `Puzzle ${head[1]}`, fen: '', solution: '', last: null, pattern: '' };
+      cur = { label: `Puzzle ${head[1]}`, fen: '', solution: '', last: null, pattern: '', elo: '' };
       items.push(cur);
       pending = null;
+      const elo = /(\d{3,4}(?:\s*[-–]\s*\d{3,4})?)\s*Elo/i.exec(line);
+      if (elo) cur.elo = elo[1].replace(/\s*[-–]\s*/, '–');
       if (LAST_LABEL.test(line)) cur.last = lastFrom(line); // "Puzzle 12 · Last move: Qh5"
       continue;
     }
@@ -126,6 +128,7 @@ export function findPuzzles(text) {
     if ((m = /^FEN\s*:?\s+(.+)$/i.exec(line)) && /\//.test(m[1])) cur.fen = m[1].trim();
     else if ((m = /^Solution\s*:\s*(.+)$/i.exec(line))) cur.solution = m[1].trim();
     else if ((m = /^(?:Pattern|Theme|Weakness)\s*:\s*(.+)$/i.exec(line))) cur.pattern = m[1].trim();
+    else if ((m = /^(?:Elo|Rating)\s*:\s*(\d{3,4}(?:\s*[-–]\s*\d{3,4})?)/i.exec(line))) cur.elo = m[1].replace(/\s*[-–]\s*/, '–');
     else if (LAST_LABEL.test(line)) cur.last = lastFrom(line);
     else if (cur.solution && !/^[A-Z][a-z]+\s*:/.test(line)) cur.solution += ` ${line}`; // solution running onto the next line
   }
@@ -140,7 +143,7 @@ function findPgnPuzzles(text) {
     const fen = tag('FEN');
     if (!fen) return;
     const moves = g.replace(/\[[^\]]*\]/g, ' ').replace(/\{[^}]*\}/g, ' ').trim();
-    items.push({ label: tag('Event') || `Puzzle ${i + 1}`, fen, solution: moves, last: null, pattern: tag('Weakness') || tag('Theme') });
+    items.push({ label: tag('Event') || `Puzzle ${i + 1}`, fen, solution: moves, last: null, pattern: tag('Weakness') || tag('Theme'), elo: tag('Elo') || tag('Rating') });
   });
   return items;
 }
