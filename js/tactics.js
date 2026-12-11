@@ -780,11 +780,20 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
     res.puzzle.weakness = weaknessFrom(tag);
     if (tag) res.puzzle.pattern = tag;
     if (last) {
-      // Keep the highlighted move only if it fits: the piece on its square belongs to the side that just moved.
+      // Keep the previous move only if it fits the position: the piece on its
+      // destination belongs to the side that just moved (and its start square is empty).
       const c = new Chess(res.puzzle.fen);
-      const piece = c.get(last.slice(2, 4));
-      if (piece && piece.color !== c.turn() && !c.get(last.slice(0, 2))) res.puzzle.last = last;
-      else res.notes.push('highlighted move left out: it doesn\'t match the position');
+      const mover = c.turn() === 'w' ? 'b' : 'w';
+      let move = last;
+      if (last === 'O-O' || last === 'O-O-O') {
+        const r = mover === 'w' ? '1' : '8';
+        move = last === 'O-O' ? `e${r}g${r}` : `e${r}c${r}`;
+      }
+      const from = move.startsWith('-') ? null : move.slice(0, 2);
+      const to = move.slice(-2);
+      const piece = c.get(to);
+      if (piece && piece.color === mover && (!from || !c.get(from))) res.puzzle.last = (from || to) + to;
+      else res.notes.push('previous move left out: it doesn\'t match the position');
     }
     return res;
   }
@@ -807,10 +816,19 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
       return;
     }
     const setName = title || file.name.replace(/\.[^.]+$/, '');
-    const setId = `${setName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'set'}-${Math.random().toString(36).slice(2, 6)}`;
     const data = getData();
+    // Importing the same document again replaces its set; progress carries over by position and solution.
+    const old = data.myPuzzles.filter((p) => p.set === setName);
+    const setId = (old[0] && old[0].setId)
+      || `${setName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'set'}-${Math.random().toString(36).slice(2, 6)}`;
+    const oldProgress = new Map(old.map((p) => [`${p.fen}|${p.line.join(' ')}`, data.puzzleProgress[p.id]]).filter(([, v]) => v));
+    if (old.length) {
+      data.myPuzzles = data.myPuzzles.filter((p) => p.set !== setName);
+      for (const p of old) delete data.puzzleProgress[p.id];
+    }
     const added = [];
     const left = [];
+    let withLast = 0;
     for (const it of items) {
       if (!it.fen || !it.solution) {
         left.push(`${it.label}: ${!it.fen ? 'no FEN' : 'no solution'}`);
@@ -821,7 +839,11 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
         left.push(`${it.label}: ${res.error}`);
         continue;
       }
-      data.myPuzzles.push({ id: `my-${Math.random().toString(36).slice(2, 10)}`, ...res.puzzle, set: setName, setId, created: Date.now() });
+      const id = `my-${Math.random().toString(36).slice(2, 10)}`;
+      data.myPuzzles.push({ id, ...res.puzzle, set: setName, setId, created: Date.now() });
+      const prev = oldProgress.get(`${res.puzzle.fen}|${res.puzzle.line.join(' ')}`);
+      if (prev) data.puzzleProgress[id] = prev;
+      if (res.puzzle.last) withLast++;
       added.push(res.notes.length ? `${it.label} (${res.notes.join('; ')})` : it.label);
     }
     if (added.length) persist();
@@ -829,7 +851,8 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
       kind: 'index',
       report: `
       <div class="card import-report">
-        <p><strong>${esc(setName)}:</strong> ${plural(added.length, 'puzzle')} added${left.length ? `, ${left.length} left out because they couldn't be checked` : ''}.</p>
+        <p><strong>${esc(setName)}:</strong> ${plural(added.length, 'puzzle')} ${old.length ? 'updated' : 'added'}${left.length ? `, ${left.length} left out because they couldn't be checked` : ''}.
+          Previous move shown on ${withLast} of ${added.length}.</p>
         ${added.length ? `<p><a class="btn primary" href="#puzzles-set-${esc(setId)}">Practise this set</a></p>` : ''}
         ${left.length ? `<details><summary>Left out (${left.length})</summary><ul class="paste-report">${left.map((x) => `<li class="bad">${esc(x)}</li>`).join('')}</ul></details>` : ''}
         ${added.some((x) => x.includes('(')) ? `<details><summary>Added with notes</summary><ul class="paste-report">${added.filter((x) => x.includes('(')).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}

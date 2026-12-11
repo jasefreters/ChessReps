@@ -64,7 +64,24 @@ export async function readDocx(file) {
   return { text: lines.join('\n'), title: title.trim() };
 }
 
-const SQUARES = /\b([a-h][1-8])\s*(?:→|->|–|—|-|to)\s*([a-h][1-8])\b/;
+const LAST_LABEL = /\b(?:last|previous|prior)\b[^:]*\bmove\b/i;
+const FIELD_ONLY = /^(FEN|Solution|Pattern|Theme|Weakness|(?:last|previous|prior)\b.*\bmove\b(?:\s*\(.*\))?)\s*:?\s*$/i;
+
+/**
+ * The previous move from text such as "h1 → f1", "h1-f1", "Rh1-f1", "h1f1",
+ * "h1 to f1" or plain SAN like "Rf1" / "...Qxf7+". Returns "h1f1", or
+ * "-f1" when only the destination square is known.
+ */
+export function parseLastMove(text) {
+  const t = text.replace(/\(.*?\)/g, (m) => m); // keep brackets: "(h1f1; White rook)" is useful
+  let m = /([a-h][1-8])\s*(?:→|->|–|—|-|x|to|\s)?\s*([a-h][1-8])/i.exec(t);
+  if (m) return (m[1] + m[2]).toLowerCase();
+  m = /(?:^|[\s.…])(?:[KQRBN][a-h]?[1-8]?x?|[a-h]x)?([a-h][1-8])(?:=?[QRBN])?[+#]?(?=$|[\s,;.)])/.exec(t);
+  if (m) return `-${m[1]}`;
+  if (/O-O-O|0-0-0/.test(t)) return 'O-O-O';
+  if (/O-O|0-0/.test(t)) return 'O-O';
+  return null;
+}
 
 /**
  * Find puzzles in document text. Understands:
@@ -77,20 +94,39 @@ export function findPuzzles(text) {
   if (/\[FEN\s+"/.test(text)) return findPgnPuzzles(text);
   const items = [];
   let cur = null;
+  let pending = null; // a field label on its own line (e.g. a table cell); its value is on the next line
+  const lastFrom = (line) => {
+    const i = line.search(LAST_LABEL);
+    const rest = line.slice(i).replace(LAST_LABEL, '').replace(/^[^:]*:/, '');
+    return parseLastMove(rest || line);
+  };
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
+    if (!line) continue;
     const head = /^Puzzle\s+(\d+)\b/i.exec(line);
     if (head) {
       cur = { label: `Puzzle ${head[1]}`, fen: '', solution: '', last: null, pattern: '' };
       items.push(cur);
+      pending = null;
+      if (LAST_LABEL.test(line)) cur.last = lastFrom(line); // "Puzzle 12 · Last move: Qh5"
       continue;
     }
     if (!cur) continue;
+    if (pending) {
+      const field = pending;
+      pending = null;
+      if (/^FEN$/i.test(field)) { cur.fen = line; continue; }
+      if (/^Solution$/i.test(field)) { cur.solution = line; continue; }
+      if (/^(Pattern|Theme|Weakness)$/i.test(field)) { cur.pattern = line; continue; }
+      cur.last = parseLastMove(line);
+      continue;
+    }
     let m;
-    if ((m = /^FEN\s*:\s*(.+)$/i.exec(line))) cur.fen = m[1].trim();
+    if ((m = FIELD_ONLY.exec(line))) { pending = m[1]; continue; }
+    if ((m = /^FEN\s*:?\s+(.+)$/i.exec(line)) && /\//.test(m[1])) cur.fen = m[1].trim();
     else if ((m = /^Solution\s*:\s*(.+)$/i.exec(line))) cur.solution = m[1].trim();
     else if ((m = /^(?:Pattern|Theme|Weakness)\s*:\s*(.+)$/i.exec(line))) cur.pattern = m[1].trim();
-    else if (/last/i.test(line) && (m = SQUARES.exec(line))) cur.last = m[1] + m[2];
+    else if (LAST_LABEL.test(line)) cur.last = lastFrom(line);
     else if (cur.solution && !/^[A-Z][a-z]+\s*:/.test(line)) cur.solution += ` ${line}`; // solution running onto the next line
   }
   return items;
