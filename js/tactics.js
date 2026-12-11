@@ -243,7 +243,7 @@ export function createTactics(ctx) {
     const p = s.puzzles[s.i];
     Object.assign(s, {
       p, chess: new Chess(p.fen), idx: 0, mistakes: 0, hinted: false, shown: false,
-      done: false, awaiting: false, played: [], lastMove: null,
+      done: false, awaiting: false, played: [], lastMove: null, confirmRemove: false,
     });
     s.userColor = p.lead ? (s.chess.turn() === 'w' ? 'b' : 'w') : s.chess.turn();
     board.marks = {};
@@ -397,6 +397,7 @@ export function createTactics(ctx) {
       </div>
       <div class="row">
         <button class="btn ghost" type="button" data-tac="prev" ${n > 1 ? '' : 'disabled'}>← Previous puzzle</button>
+        ${String(s.p.id).startsWith('my-') ? `<button class="btn ${s.confirmRemove ? 'danger' : 'ghost'}" type="button" data-tac="remove-mine">${s.confirmRemove ? 'Confirm: remove this puzzle' : 'Remove this puzzle'}</button>` : ''}
       </div>
       ${s.done && weaknessOf(s.p) ? `
       <div class="weakness">
@@ -992,6 +993,20 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
       renderEditorPanel();
     },
     'pp-add': () => addPasted(),
+    'remove-mine': () => {
+      if (!s.confirmRemove) { s.confirmRemove = true; renderPanel(); return; }
+      const id = s.p.id;
+      const data = getData();
+      data.myPuzzles = data.myPuzzles.filter((p) => p.id !== id);
+      delete data.puzzleProgress[id];
+      persist();
+      s.puzzles.splice(s.i, 1);
+      s.confirmRemove = false;
+      toast('Puzzle removed');
+      if (!s.puzzles.length) return go('tactics');
+      if (s.i >= s.puzzles.length) s.i = 0;
+      startPuzzle();
+    },
     'delete-set': (el) => {
       const sid = el.dataset.id;
       if (!s || s.confirmSet !== sid) {
