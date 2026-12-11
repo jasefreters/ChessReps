@@ -6,6 +6,7 @@ import { Chess } from './chesslib.js';
 import { Board } from './board.js';
 import { PIECES } from './pieces.js';
 import { play } from './sound.js';
+import { readDocx, findPuzzles } from './docimport.js';
 
 let setsPromise = null;
 function loadSets() {
@@ -73,7 +74,17 @@ function fromLichess(p, i, n) {
 }
 
 function fromMine(p, i, n) {
-  return { id: p.id, title: p.title || `Puzzle ${i + 1}`, meta: `${i + 1} of ${n}`, fen: p.fen, lead: null, line: p.line, weakness: p.weakness || null };
+  return {
+    id: p.id, title: p.title || `Puzzle ${i + 1}`, meta: `${i + 1} of ${n}`, fen: p.fen, lead: null, line: p.line,
+    weakness: p.weakness || null, pattern: p.pattern || '', last: p.last || null,
+  };
+}
+
+/** What to show once solved: the puzzle's own pattern name if it has one, else the weakness. */
+function weaknessOf(p) {
+  const w = WEAKNESSES[p.weakness];
+  if (p.pattern) return { name: p.pattern, text: w ? w.text : '' };
+  return w ? { name: w.name, text: w.text } : null;
 }
 
 /** The solution in notation with real move numbers, e.g. "12... Bxd2+ 13. Bxd2 Qxg4". */
@@ -140,12 +151,15 @@ export function createTactics(ctx) {
         ${mine.length ? `<a class="btn primary" href="#puzzles-mine">Solve my puzzles</a>` : ''}
         <a class="btn ${mine.length ? '' : 'primary'}" href="#puzzle-new">Add a puzzle</a>
         <a class="btn" href="#puzzle-paste">Paste puzzles</a>
+        <label class="btn file-btn">Import a file<input type="file" id="mp-import" accept=".docx,.txt,.pgn,.json" hidden></label>
         ${mine.length ? `<button class="btn ghost" type="button" data-tac="mp-export">Export</button>` : ''}
-        <label class="btn ghost file-btn">Import<input type="file" id="mp-import" accept=".json,application/json" hidden></label>
       </div>
+      <p class="hint">Import a file: a Word (.docx), text or PGN document with "Puzzle N", "FEN:", "Solution:" and optional "Pattern:" and last-move lines, or a file made with Export. Each document becomes its own set; puzzles whose position or solution can't be checked are left out.</p>
       ${mine.length ? `<p class="hint">${mine.length} added · ${mineProg.solved} solved</p>` : ''}
       <p class="form-msg" id="mp-msg" role="status"></p>
-      ${mine.length ? `<ul class="my-puzzles">${mine.map((p) => `
+      ${s && s.report ? s.report : ''}
+      ${setsHtml(mine)}
+      ${mine.some((p) => !p.setId) ? `<ul class="my-puzzles">${mine.filter((p) => !p.setId).map((p) => `
         <li><span>${esc(p.title || 'Untitled puzzle')}</span>
           <button class="btn ghost small" type="button" data-tac="delete" data-id="${esc(p.id)}">${s && s.confirm === p.id ? 'Confirm delete' : 'Delete'}</button></li>`).join('')}
       </ul>` : ''}
@@ -187,10 +201,11 @@ export function createTactics(ctx) {
     let puzzles;
     let name;
     let blurb = '';
-    if (setId === 'mine') {
-      const mine = getData().myPuzzles;
+    if (setId === 'mine' || setId.startsWith('set-')) {
+      const sid = setId === 'mine' ? null : setId.slice(4);
+      const mine = getData().myPuzzles.filter((p) => !sid || p.setId === sid);
       puzzles = mine.map((p, i) => fromMine(p, i, mine.length));
-      name = 'My puzzles';
+      name = sid ? (mine[0] && mine[0].set) || 'Puzzle set' : 'My puzzles';
     } else {
       app.innerHTML = '<p class="loading">Loading puzzles…</p>';
       let sets;
@@ -234,7 +249,7 @@ export function createTactics(ctx) {
     board.marks = {};
     board.setArrows([]);
     board.setOrientation(s.userColor);
-    board.setGame(s.chess, null);
+    board.setGame(s.chess, !p.lead && p.last ? [p.last.slice(0, 2), p.last.slice(2, 4)] : null);
     if (p.lead) {
       setStatus('Watch your opponent\'s move', '', 'wait');
       s.timer = setTimeout(() => {
@@ -371,7 +386,7 @@ export function createTactics(ctx) {
         <div class="status tone-${s.status.tone}">
           <p class="status-title">${esc(s.status.title)}<span class="dock-count">${s.i + 1}/${n}</span></p>
           <p class="status-text">${esc(s.status.text)}</p>
-          ${s.done && WEAKNESSES[s.p.weakness] ? `<p class="dock-weakness">Weakness: <strong>${esc(WEAKNESSES[s.p.weakness].name)}</strong></p>` : ''}
+          ${s.done && weaknessOf(s.p) ? `<p class="dock-weakness">Weakness: <strong>${esc(weaknessOf(s.p).name)}</strong></p>` : ''}
         </div>
         <div class="row dock-actions">
           <button class="btn" type="button" data-tac="hint" ${s.awaiting && !s.hinted ? '' : 'disabled'}>Hint</button>
@@ -383,11 +398,11 @@ export function createTactics(ctx) {
       <div class="row">
         <button class="btn ghost" type="button" data-tac="prev" ${n > 1 ? '' : 'disabled'}>← Previous puzzle</button>
       </div>
-      ${s.done && WEAKNESSES[s.p.weakness] ? `
+      ${s.done && weaknessOf(s.p) ? `
       <div class="weakness">
         <p class="label">The weakness</p>
-        <p class="weakness-name">${esc(WEAKNESSES[s.p.weakness].name)}</p>
-        <p class="hint">${esc(WEAKNESSES[s.p.weakness].text)}</p>
+        <p class="weakness-name">${esc(weaknessOf(s.p).name)}</p>
+        ${weaknessOf(s.p).text ? `<p class="hint">${esc(weaknessOf(s.p).text)}</p>` : ''}
       </div>` : ''}
       <div class="block">
         <h3 class="label">Moves played</h3>
@@ -544,11 +559,24 @@ export function createTactics(ctx) {
     return hit ? hit[0] : null;
   }
 
-  /** Solution text -> move tokens: drops move numbers, commas and annotations. */
+  /**
+   * Solution text -> moves. Reads notation inside prose ("If 1… Rxf3 or 1… Qxf3,
+   * 2. Qxd2# Checkmate."): words that aren't moves are ignored, and a move after
+   * "or" is an alternative, so it's skipped.
+   */
   function solutionTokens(text) {
-    return text.replace(/,/g, ' ').split(/\s+/)
-      .map((t) => t.replace(/^\d+\.+/, '').replace(/[!?]+$/, '').replace(/^0-0-0/, 'O-O-O').replace(/^0-0/, 'O-O'))
-      .filter((t) => t && !/^(1-0|0-1|1\/2-1\/2|\*)$/.test(t));
+    const SAN = /^(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h](?:x[a-h])?[1-8](?:=?[QRBN])?|O-O(?:-O)?)[+#]?$/;
+    const out = [];
+    let skip = false;
+    for (const raw of text.replace(/[,;()]/g, ' ').split(/\s+/)) {
+      if (/^or$/i.test(raw)) { skip = true; continue; }
+      const t = raw.replace(/^\d+(?:\.+|…)/, '').replace(/^…/, '').replace(/[!?]+/g, '').replace(/\.+$/, '')
+        .replace(/^0-0-0/, 'O-O-O').replace(/^0-0/, 'O-O');
+      if (!SAN.test(t)) continue;
+      if (skip) { skip = false; continue; }
+      out.push(t);
+    }
+    return out;
   }
 
   /**
@@ -701,7 +729,12 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
         if (!p || typeof p.fen !== 'string' || !Array.isArray(p.line)) { skipped++; continue; }
         try { new Chess(p.fen); } catch { skipped++; continue; }
         if (have.has(p.id)) { skipped++; continue; }
-        data.myPuzzles.push({ id: typeof p.id === 'string' ? p.id : `my-${Math.random().toString(36).slice(2, 10)}`, title: String(p.title || ''), weakness: p.weakness || null, fen: p.fen, line: p.line.map(String), created: p.created || Date.now() });
+        data.myPuzzles.push({
+          id: typeof p.id === 'string' ? p.id : `my-${Math.random().toString(36).slice(2, 10)}`, title: String(p.title || ''),
+          weakness: p.weakness || null, pattern: p.pattern ? String(p.pattern) : '', last: typeof p.last === 'string' ? p.last : null,
+          set: p.set ? String(p.set) : undefined, setId: p.setId ? String(p.setId) : undefined,
+          fen: p.fen, line: p.line.map(String), created: p.created || Date.now(),
+        });
         added++;
       }
       persist();
@@ -710,6 +743,100 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
     } catch (err) {
       if (msg) msg.textContent = err instanceof SyntaxError ? "That file isn't valid JSON. Use a file made with Export." : err.message;
     }
+  }
+
+  // ------------------------------------------------------------ puzzle sets (imported documents)
+
+  function setsHtml(mine) {
+    const sets = new Map();
+    for (const p of mine) if (p.setId) {
+      if (!sets.has(p.setId)) sets.set(p.setId, { name: p.set || 'Puzzle set', ids: [] });
+      sets.get(p.setId).ids.push(p.id);
+    }
+    if (!sets.size) return '';
+    return `<ul class="rep-list">${[...sets].map(([sid, st]) => {
+      const pr = progressFor(st.ids);
+      const pct = Math.round((pr.solved / st.ids.length) * 100);
+      const confirming = s && s.confirmSet === sid;
+      return `
+      <li class="rep">
+        <div class="rep-main">
+          <h3><a href="#puzzles-set-${esc(sid)}">${esc(st.name)}</a></h3>
+          <p class="meta"><span>${plural(st.ids.length, 'puzzle')}</span><span>${pr.solved} solved</span><span>${pr.clean} first try</span></p>
+          <div class="bar" role="img" aria-label="${pct}% solved"><span style="width:${pct}%"></span></div>
+        </div>
+        <div class="rep-actions">
+          <a class="btn ${pr.solved < st.ids.length ? 'primary' : ''}" href="#puzzles-set-${esc(sid)}">${pr.solved ? (pr.solved < st.ids.length ? 'Continue' : 'Practise again') : 'Start'}</a>
+          <button class="btn ${confirming ? 'danger' : 'ghost'}" type="button" data-tac="delete-set" data-id="${esc(sid)}">${confirming ? 'Confirm delete' : 'Delete set'}</button>
+        </div>
+      </li>`;
+    }).join('')}</ul>`;
+  }
+
+  /** A pasted-format line or a document entry -> checked puzzle. */
+  function checkEntry({ title, fen, solution, tag, last }) {
+    const res = parsePuzzleLine(`${title} | ${fen} | ${solution} | `);
+    if (res.error) return res;
+    res.puzzle.weakness = weaknessFrom(tag);
+    if (tag) res.puzzle.pattern = tag;
+    if (last) {
+      // Keep the highlighted move only if it fits: the piece on its square belongs to the side that just moved.
+      const c = new Chess(res.puzzle.fen);
+      const piece = c.get(last.slice(2, 4));
+      if (piece && piece.color !== c.turn() && !c.get(last.slice(0, 2))) res.puzzle.last = last;
+      else res.notes.push('highlighted move left out: it doesn\'t match the position');
+    }
+    return res;
+  }
+
+  async function importDocument(file) {
+    const msg = document.getElementById('mp-msg');
+    if (msg) msg.textContent = `Reading ${file.name}…`;
+    let text;
+    let title = '';
+    try {
+      if (/\.docx$/i.test(file.name)) ({ text, title } = await readDocx(file));
+      else text = await file.text();
+    } catch (err) {
+      if (msg) msg.textContent = err.message || "That file couldn't be read.";
+      return;
+    }
+    const items = findPuzzles(text);
+    if (!items.length) {
+      if (msg) msg.textContent = 'No puzzles found. The file needs "Puzzle N" headings with "FEN:" and "Solution:" lines, or PGN games with a [FEN] tag.';
+      return;
+    }
+    const setName = title || file.name.replace(/\.[^.]+$/, '');
+    const setId = `${setName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'set'}-${Math.random().toString(36).slice(2, 6)}`;
+    const data = getData();
+    const added = [];
+    const left = [];
+    for (const it of items) {
+      if (!it.fen || !it.solution) {
+        left.push(`${it.label}: ${!it.fen ? 'no FEN' : 'no solution'}`);
+        continue;
+      }
+      const res = checkEntry({ title: it.label, fen: it.fen, solution: it.solution, tag: it.pattern, last: it.last });
+      if (res.error) {
+        left.push(`${it.label}: ${res.error}`);
+        continue;
+      }
+      data.myPuzzles.push({ id: `my-${Math.random().toString(36).slice(2, 10)}`, ...res.puzzle, set: setName, setId, created: Date.now() });
+      added.push(res.notes.length ? `${it.label} (${res.notes.join('; ')})` : it.label);
+    }
+    if (added.length) persist();
+    s = {
+      kind: 'index',
+      report: `
+      <div class="card import-report">
+        <p><strong>${esc(setName)}:</strong> ${plural(added.length, 'puzzle')} added${left.length ? `, ${left.length} left out because they couldn't be checked` : ''}.</p>
+        ${added.length ? `<p><a class="btn primary" href="#puzzles-set-${esc(setId)}">Practise this set</a></p>` : ''}
+        ${left.length ? `<details><summary>Left out (${left.length})</summary><ul class="paste-report">${left.map((x) => `<li class="bad">${esc(x)}</li>`).join('')}</ul></details>` : ''}
+        ${added.some((x) => x.includes('(')) ? `<details><summary>Added with notes</summary><ul class="paste-report">${added.filter((x) => x.includes('(')).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
+      </div>`,
+    };
+    renderIndex();
+    if (added.length) toast(`${plural(added.length, 'puzzle')} added to ${setName}`);
   }
 
   // ------------------------------------------------------------ events
@@ -791,6 +918,22 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
       renderEditorPanel();
     },
     'pp-add': () => addPasted(),
+    'delete-set': (el) => {
+      const sid = el.dataset.id;
+      if (!s || s.confirmSet !== sid) {
+        s = { kind: 'index', confirmSet: sid };
+        renderIndex();
+        return;
+      }
+      const data = getData();
+      const gone = data.myPuzzles.filter((p) => p.setId === sid);
+      data.myPuzzles = data.myPuzzles.filter((p) => p.setId !== sid);
+      for (const p of gone) delete data.puzzleProgress[p.id];
+      persist();
+      s = null;
+      renderIndex();
+      toast(`Deleted ${plural(gone.length, 'puzzle')}`);
+    },
     'mp-export': () => exportMine(),
     'ed-save': () => {
       const title = document.getElementById('pe-title').value.trim();
@@ -814,13 +957,14 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
     const el = e.target.closest('[data-tac]');
     if (!el || el.disabled) return;
     const fn = handlers[el.dataset.tac];
-    if (fn && (s || ['delete', 'mp-export'].includes(el.dataset.tac))) fn(el);
+    if (fn && (s || ['delete', 'delete-set', 'mp-export'].includes(el.dataset.tac))) fn(el);
   });
   app.addEventListener('change', (e) => {
     if (e.target.id === 'mp-import' && e.target.files && e.target.files[0]) {
       const f = e.target.files[0];
       e.target.value = '';
-      importMine(f);
+      if (/\.json$/i.test(f.name)) importMine(f);
+      else importDocument(f);
       return;
     }
     if (s && s.kind === 'editor' && e.target.name === 'pe-side') s.side = e.target.value;
