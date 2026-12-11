@@ -568,7 +568,9 @@ export function createTactics(ctx) {
     const SAN = /^(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h](?:x[a-h])?[1-8](?:=?[QRBN])?|O-O(?:-O)?)[+#]?$/;
     const out = [];
     let skip = false;
-    for (const raw of text.replace(/[,;()]/g, ' ').split(/\s+/)) {
+    // "Qg3+Kh1" is two moves: split after a check or mate sign that runs into the next move.
+    const spaced = text.replace(/([+#])(?=[A-Za-z0-9])/g, '$1 ');
+    for (const raw of spaced.replace(/[,;()]/g, ' ').split(/\s+/)) {
       if (/^or$/i.test(raw)) { skip = true; continue; }
       const t = raw.replace(/^\d+(?:\.+|…)/, '').replace(/^…/, '').replace(/[!?]+/g, '').replace(/\.+$/, '')
         .replace(/^0-0-0/, 'O-O-O').replace(/^0-0/, 'O-O');
@@ -624,6 +626,9 @@ export function createTactics(ctx) {
         }
       }
       if (!mv) return { error: `"${san}" isn't a legal move there. Check the FEN (and who is to move) and the moves.` };
+      // A move written as check or mate must really be check or mate, or the solution is out of step with the board.
+      if (san.endsWith('#') && !c.isCheckmate()) return { error: `"${san}" is marked as mate but isn't mate in that position.` };
+      if (san.endsWith('+') && !c.inCheck()) return { error: `"${san}" is marked as check but isn't check in that position.` };
       line.push(mv.from + mv.to + (mv.promotion || ''));
     }
     if (c.turn() === you) {
