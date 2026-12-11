@@ -567,14 +567,35 @@ export function createTactics(ctx) {
   function solutionTokens(text) {
     const SAN = /^(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h](?:x[a-h])?[1-8](?:=?[QRBN])?|O-O(?:-O)?)[+#]?$/;
     const out = [];
-    let skip = false;
-    // "Qg3+Kh1" is two moves: split after a check or mate sign that runs into the next move.
-    const spaced = text.replace(/([+#])(?=[A-Za-z0-9])/g, '$1 ');
+    let skip = false;     // the next move is an alternative ("… or 1… Qxf3")
+    let branches = 0;     // "If 1… X, 2. Y If 1… Z, …": follow the first defence only
+    let maxNumber = 0;    // a move number repeating an earlier one ("2. c5 … 2. Rd1") starts another line
+    let inMoves = true;   // a lone square ("h2") counts as a move only straight after a move number or move
+    // "Qg3+Kh1" is two moves; "++" (double check) is "+".
+    const spaced = text.replace(/\+\+/g, '+').replace(/([+#])(?=[A-Za-z0-9])/g, '$1 ');
     for (const raw of spaced.replace(/[,;()]/g, ' ').split(/\s+/)) {
+      if (!raw) continue;
       if (/^or$/i.test(raw)) { skip = true; continue; }
+      if (/^if$/i.test(raw)) {
+        if (++branches > 1) break;
+        inMoves = false;
+        continue;
+      }
+      const num = /^(\d+)(\.\.\.|…|\.)/.exec(raw);
+      if (num) {
+        const n = Number(num[1]);
+        if (num[2] === '.') {
+          if (n <= maxNumber && out.length) break;
+          maxNumber = n;
+        }
+        inMoves = true;
+      }
       const t = raw.replace(/^\d+(?:\.+|…)/, '').replace(/^…/, '').replace(/[!?]+/g, '').replace(/\.+$/, '')
         .replace(/^0-0-0/, 'O-O-O').replace(/^0-0/, 'O-O');
-      if (!SAN.test(t)) continue;
+      if (!t) continue;
+      if (!SAN.test(t)) { inMoves = false; continue; }
+      if (/^[a-h][1-8][+#]?$/.test(t) && !inMoves) continue;
+      inMoves = true;
       if (skip) { skip = false; continue; }
       out.push(t);
     }
@@ -601,9 +622,24 @@ export function createTactics(ctx) {
     } catch (err) {
       return { error: `The FEN couldn't be read: ${err.message}` };
     }
+    const tokens = solutionTokens(sol);
+    // Castling rights are often written as unknown ("-"). If the solution castles,
+    // allow it where the king and rook still stand on their starting squares.
+    if (tokens.some((t) => /^O-O/.test(t)) && fen.split(' ')[2] === '-') {
+      const at = (sq, p) => { const x = c.get(sq); return x && x.color + x.type === p; };
+      let rights = '';
+      if (at('e1', 'wk') && at('h1', 'wr')) rights += 'K';
+      if (at('e1', 'wk') && at('a1', 'wr')) rights += 'Q';
+      if (at('e8', 'bk') && at('h8', 'br')) rights += 'k';
+      if (at('e8', 'bk') && at('a8', 'br')) rights += 'q';
+      if (rights) {
+        const f = c.fen().split(' ');
+        f[2] = rights;
+        try { c = new Chess(f.join(' ')); } catch { /* keep the original */ }
+      }
+    }
     const start = c.fen();
     const you = c.turn();
-    const tokens = solutionTokens(sol);
     if (!tokens.length) return { error: 'No solution moves found.' };
     const line = [];
     const notes = [];
@@ -611,8 +647,12 @@ export function createTactics(ctx) {
       let mv = null;
       try { mv = c.move(san); } catch { mv = null; }
       if (!mv && c.turn() !== you) {
-        // Opponent's reply left out: find one that lets this move be played.
-        for (const reply of c.moves({ verbose: true })) {
+        // Opponent's reply left out: find one that lets this move be played,
+        // preferring the natural ones: recapture, then any capture, then the rest.
+        const lastTo = line.length ? line[line.length - 1].slice(2, 4) : null;
+        const rank = (r) => (r.to === lastTo && r.captured ? 0 : r.captured ? 1 : r.san.includes('+') ? 2 : 3);
+        const replies = c.moves({ verbose: true }).sort((a, b) => rank(a) - rank(b));
+        for (const reply of replies) {
           const trial = new Chess(c.fen());
           trial.move(reply);
           try {
@@ -782,6 +822,12 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
   function checkEntry({ title, fen, solution, tag, last }) {
     const res = parsePuzzleLine(`${title} | ${fen} | ${solution} | `);
     if (res.error) return res;
+    if (tag && /mate/i.test(tag) && !/threat/i.test(tag)) {
+      // A mating pattern whose line doesn't finish with mate is incomplete.
+      const end = new Chess(res.puzzle.fen);
+      for (const u of res.puzzle.line) end.move(uciMove(u));
+      if (!end.isCheckmate()) return { error: `The pattern says mate, but the solution's moves don't end in checkmate.` };
+    }
     res.puzzle.weakness = weaknessFrom(tag);
     if (tag) res.puzzle.pattern = tag;
     if (last) {
