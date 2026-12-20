@@ -231,7 +231,9 @@ export function createTactics(ctx) {
     app.innerHTML = `
     <section class="workspace">
       <div class="board-col">
+        <div class="captures" id="cap-top" aria-label="Captured pieces"></div>
         <div id="board" class="board-host"></div>
+        <div class="captures" id="cap-bottom" aria-label="Captured pieces"></div>
         <div id="evalbar" class="evalbar off">
           <div class="evalbar-track" aria-hidden="true"><span class="evalbar-white"></span></div>
           <p class="evalbar-text"><strong id="eval-score">…</strong> <span id="eval-best">Stockfish is thinking</span></p>
@@ -255,7 +257,7 @@ export function createTactics(ctx) {
     Object.assign(s, {
       p, chess: new Chess(p.fen), idx: 0, mistakes: 0, hinted: false, shown: false,
       done: false, awaiting: false, played: [], lastMove: null, confirmRemove: false,
-      engineOn: s.engineUser, evalFen: null,
+      engineOn: s.engineUser, evalFen: null, free: false, thinking: false,
     });
     showEvalBar();
     s.userColor = p.lead ? (s.chess.turn() === 'w' ? 'b' : 'w') : s.chess.turn();
@@ -280,6 +282,7 @@ export function createTactics(ctx) {
 
   function playerMove(m) {
     if (!s || s.kind !== 'player' || !s.awaiting) return false;
+    if (s.free) return freeMove(m);
     const test = new Chess(s.chess.fen());
     let mv;
     try {
@@ -391,7 +394,7 @@ export function createTactics(ctx) {
   }
 
   function evalSoon() {
-    if (!s || s.kind !== 'player' || !s.engineOn) return;
+    if (!s || s.kind !== 'player' || !s.engineOn || s.thinking) return;
     const fen = s.chess.fen();
     if (fen === s.evalFen) return;
     s.evalFen = fen;
@@ -433,10 +436,124 @@ export function createTactics(ctx) {
     });
   }
 
+  // ------------------------------------------------------------ play on against Stockfish
+
+  function playOn() {
+    if (!s.done) return;
+    s.free = true;
+    s.engineOn = true;
+    showEvalBar();
+    s.status = { title: 'Playing on', text: '', tone: 'ask' };
+    if (s.chess.turn() === s.userColor) {
+      s.awaiting = true;
+      s.status.text = 'Your move. Stockfish will answer with its best move.';
+      renderPanel();
+    } else {
+      engineReply();
+    }
+  }
+
+  function gameOverText() {
+    const c = s.chess;
+    if (c.isCheckmate()) return c.turn() === s.userColor ? 'Checkmate. Stockfish wins.' : 'Checkmate. You win!';
+    if (c.isStalemate()) return 'Stalemate. Draw.';
+    if (c.isThreefoldRepetition()) return 'Draw by repetition.';
+    if (c.isInsufficientMaterial()) return 'Draw: not enough material to mate.';
+    if (c.isDraw()) return 'Draw.';
+    return '';
+  }
+
+  function freeMove(m) {
+    let mv;
+    try { mv = s.chess.move(m); } catch { return false; }
+    s.played.push(mv.san);
+    s.lastMove = [mv.from, mv.to];
+    s.awaiting = false;
+    board.marks = {};
+    board.setGame(s.chess, s.lastMove);
+    const over = gameOverText();
+    if (over) {
+      s.status = { title: 'Game over', text: over, tone: s.chess.isCheckmate() ? 'good' : 'done' };
+      if (s.chess.isCheckmate()) play('success');
+      renderPanel();
+      return true;
+    }
+    engineReply();
+    return true;
+  }
+
+  function engineReply() {
+    const me = s;
+    s.thinking = true;
+    s.awaiting = false;
+    s.status = { title: 'Playing on', text: 'Stockfish is thinking…', tone: 'wait' };
+    renderPanel();
+    clearTimeout(s.evalTimer);
+    stopEngine();
+    analyse(s.chess.fen(), { movetime: 700 }).then((r) => {
+      if (s !== me || !s.free) return;
+      s.thinking = false;
+      const u = r.best;
+      let mv = null;
+      try { mv = s.chess.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); } catch { mv = null; }
+      if (mv) {
+        s.played.push(mv.san);
+        s.lastMove = [mv.from, mv.to];
+        board.setGame(s.chess, s.lastMove);
+      }
+      const over = gameOverText();
+      if (over) {
+        s.status = { title: 'Game over', text: over, tone: 'done' };
+      } else {
+        s.awaiting = true;
+        s.status = { title: 'Your move', text: mv ? `Stockfish played ${mv.san}.` : 'Your move.', tone: 'ask' };
+      }
+      renderPanel();
+    }).catch(() => {
+      if (s !== me) return;
+      s.thinking = false;
+      s.status = { title: 'Engine unavailable', text: "Stockfish couldn't start on this device.", tone: 'bad' };
+      renderPanel();
+    });
+  }
+
+  // ------------------------------------------------------------ captured pieces (chess.com style)
+
+  const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+  const START = { p: 8, n: 2, b: 2, r: 2, q: 1 };
+
+  function renderCaptures() {
+    const top = document.getElementById('cap-top');
+    const bottom = document.getElementById('cap-bottom');
+    if (!top || !bottom || !s || !s.chess) return;
+    const count = { w: { p: 0, n: 0, b: 0, r: 0, q: 0 }, b: { p: 0, n: 0, b: 0, r: 0, q: 0 } };
+    for (const row of s.chess.board()) for (const x of row) if (x && x.type !== 'k') count[x.color][x.type]++;
+    // Pieces of each colour missing from the board (promotions count as extra pieces, so clamp at 0).
+    const missing = (col) => {
+      const out = [];
+      for (const t of ['p', 'n', 'b', 'r', 'q']) for (let i = 0; i < Math.max(0, START[t] - count[col][t]); i++) out.push(t);
+      return out;
+    };
+    const material = (col) => Object.entries(count[col]).reduce((a, [t, n]) => a + VALUE[t] * n, 0);
+    const me = s.userColor;
+    const them = me === 'w' ? 'b' : 'w';
+    const diff = material(me) - material(them);
+    const row = (capturedColour, lead) => {
+      const pieces = missing(capturedColour);
+      const groups = ['p', 'n', 'b', 'r', 'q'].map((t) => pieces.filter((x) => x === t)).filter((g) => g.length);
+      const html = groups.map((g) => `<span class="cap-group">${g.map((t) => `<span class="cap-piece" style="background-image:url(&quot;${PIECES[capturedColour + t.toUpperCase()]}&quot;)"></span>`).join('')}</span>`).join('');
+      return `${html}${lead > 0 ? `<span class="cap-lead">+${lead}</span>` : ''}`;
+    };
+    // Top: your pieces the opponent has taken. Bottom: the opponent's pieces you've taken.
+    top.innerHTML = row(me, -diff);
+    bottom.innerHTML = row(them, diff);
+  }
+
   function renderPanel() {
     const panel = document.getElementById('pz-panel');
     if (!panel || !s || s.kind !== 'player') return;
-    setTimeout(evalSoon, 0);
+    renderCaptures();
+    if (!s.thinking) setTimeout(evalSoon, 0);
     const n = s.puzzles.length;
     const pr = progressFor(s.puzzles.map((p) => p.id));
     const res = getData().puzzleProgress[s.p.id];
@@ -457,10 +574,12 @@ export function createTactics(ctx) {
           ${s.done && weaknessOf(s.p) ? `<p class="dock-weakness">Weakness: <strong>${esc(weaknessOf(s.p).name)}</strong></p>` : ''}
         </div>
         <div class="row dock-actions">
-          <button class="btn" type="button" data-tac="hint" ${s.awaiting && !s.hinted ? '' : 'disabled'}>Hint</button>
+          ${s.done
+            ? `<button class="btn ${s.free ? '' : 'primary'}" type="button" data-tac="play-on" ${s.free ? 'disabled' : ''}>Play on</button>`
+            : `<button class="btn" type="button" data-tac="hint" ${s.awaiting && !s.hinted ? '' : 'disabled'}>Hint</button>`}
           <button class="btn" type="button" data-tac="solution" ${s.done || s.shown ? 'disabled' : ''}>Solution</button>
           <button class="btn ghost" type="button" data-tac="retry">Retry</button>
-          <button class="btn ${s.done ? 'primary' : ''} dock-next" type="button" data-tac="next" ${n > 1 ? '' : 'disabled'}>Next →</button>
+          <button class="btn ${s.done && s.free ? 'primary' : ''} dock-next" type="button" data-tac="next" ${n > 1 ? '' : 'disabled'}>Next →</button>
         </div>
       </div>
       <div class="row">
@@ -1106,6 +1225,7 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
       renderEditorPanel();
     },
     'pp-add': () => addPasted(),
+    'play-on': () => playOn(),
     engine: () => {
       s.engineOn = !s.engineOn;
       s.engineUser = s.engineOn; // stays on for the next puzzles if you turned it on

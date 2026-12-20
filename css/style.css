@@ -835,3 +835,28 @@ select { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-r
 .evalbar { min-height: 36px; }
 .dock-count { display: inline; font: 600 0.78rem/1.6 var(--font-mono); color: var(--muted); white-space: nowrap; }
 .status-title { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+
+/* ---------- captured pieces (chess.com style) */
+
+.captures {
+  width: 100%;
+  max-width: min(640px, calc(100vh - 150px));
+  min-height: 22px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0;
+}
+.cap-piece {
+  width: 20px;
+  height: 20px;
+  margin-right: -7px;
+  background-size: 100% 100%;
+  display: inline-block;
+}
+.cap-group { display: inline-flex; margin-right: 14px; }
+.cap-lead { margin-left: 12px; font: 600 0.8rem/1 var(--font-mono); color: var(--muted); }
+@media (max-width: 860px) {
+  .captures { max-width: min(560px, calc(100svh - var(--top-h) - var(--dock-h) - 26px)); }
+  .board-col:has(.evalbar) .board-host { max-width: min(560px, calc(100svh - var(--top-h) - var(--dock-h) - 112px)); }
+}
