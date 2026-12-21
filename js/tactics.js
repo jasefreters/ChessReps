@@ -441,6 +441,7 @@ export function createTactics(ctx) {
   function playOn() {
     if (!s.done) return;
     s.free = true;
+    s.freeStart = s.played.length; // Back never goes before the solved position
     s.engineOn = true;
     showEvalBar();
     s.status = { title: 'Playing on', text: '', tone: 'ask' };
@@ -482,8 +483,34 @@ export function createTactics(ctx) {
     return true;
   }
 
+  /** Take back your last move (and Stockfish's reply), so it's your turn again. */
+  function takeBack() {
+    if (!s.free) return;
+    s.replyToken = (s.replyToken || 0) + 1; // ignore a reply that's still being worked out
+    s.thinking = false;
+    stopEngine();
+    let n = s.chess.turn() === s.userColor ? 2 : 1;
+    n = Math.min(n, s.played.length - s.freeStart);
+    for (let i = 0; i < n; i++) { s.chess.undo(); s.played.pop(); }
+    if (s.chess.turn() !== s.userColor && s.played.length > s.freeStart) { s.chess.undo(); s.played.pop(); }
+    const h = s.chess.history({ verbose: true });
+    const lm = h[h.length - 1];
+    s.lastMove = lm ? [lm.from, lm.to] : s.lastMove;
+    board.marks = {};
+    board.setGame(s.chess, s.lastMove);
+    s.evalFen = null;
+    if (s.chess.turn() === s.userColor) {
+      s.awaiting = true;
+      s.status = { title: 'Your move', text: 'Move taken back.', tone: 'ask' };
+      renderPanel();
+    } else {
+      engineReply();
+    }
+  }
+
   function engineReply() {
     const me = s;
+    const token = (s.replyToken = (s.replyToken || 0) + 1);
     s.thinking = true;
     s.awaiting = false;
     s.status = { title: 'Playing on', text: 'Stockfish is thinking…', tone: 'wait' };
@@ -491,7 +518,7 @@ export function createTactics(ctx) {
     clearTimeout(s.evalTimer);
     stopEngine();
     analyse(s.chess.fen(), { movetime: 700 }).then((r) => {
-      if (s !== me || !s.free) return;
+      if (s !== me || !s.free || s.replyToken !== token) return;
       s.thinking = false;
       const u = r.best;
       let mv = null;
@@ -575,7 +602,9 @@ export function createTactics(ctx) {
         </div>
         <div class="row dock-actions">
           ${s.done
-            ? `<button class="btn ${s.free ? '' : 'primary'}" type="button" data-tac="play-on" ${s.free ? 'disabled' : ''}>Play on</button>`
+            ? (s.free
+              ? `<button class="btn" type="button" data-tac="take-back" ${s.played.length > s.freeStart ? '' : 'disabled'}>← Back</button>`
+              : `<button class="btn primary" type="button" data-tac="play-on">Play on</button>`)
             : `<button class="btn" type="button" data-tac="hint" ${s.awaiting && !s.hinted ? '' : 'disabled'}>Hint</button>`}
           <button class="btn" type="button" data-tac="solution" ${s.done || s.shown ? 'disabled' : ''}>Solution</button>
           <button class="btn ghost" type="button" data-tac="retry">Retry</button>
@@ -1226,6 +1255,7 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
     },
     'pp-add': () => addPasted(),
     'play-on': () => playOn(),
+    'take-back': () => takeBack(),
     engine: () => {
       s.engineOn = !s.engineOn;
       s.engineUser = s.engineOn; // stays on for the next puzzles if you turned it on
