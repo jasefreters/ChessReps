@@ -48,6 +48,21 @@ export function loadData() {
   }
 }
 
+const BACKUP_KEY = `${KEY}:backup-asked`;
+const BACKUP_EVERY = 30 * 86400000;
+
+/** Has it been 30 days since the last backup, "Not now", or (if neither) the first repertoire? */
+export function backupDue(data, now = Date.now()) {
+  let since = 0;
+  try { since = Number(localStorage.getItem(BACKUP_KEY)) || 0; } catch { return false; }
+  if (!since) since = Math.min(...data.repertoires.map((r) => r.created || now), now);
+  return data.repertoires.length > 0 && now - since >= BACKUP_EVERY;
+}
+
+export function backupAsked(now = Date.now()) {
+  try { localStorage.setItem(BACKUP_KEY, String(now)); } catch { /* storage full or blocked */ }
+}
+
 export function saveData(data) {
   try {
     localStorage.setItem(KEY, JSON.stringify(data));

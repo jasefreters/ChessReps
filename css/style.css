@@ -328,6 +328,7 @@ input[type="number"] { max-width: 110px; }
   align-items: start;
   margin-top: 8px;
 }
+.backup-ask { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; justify-content: space-between; padding: 14px 18px; }
 .home-tools .card { display: grid; gap: 14px; }
 .home-tools h2 { font: 700 1.1rem/1.2 var(--font-display); }
 .home-tools h3 { font: 700 0.95rem/1.2 var(--font-display); margin-top: 4px; }
