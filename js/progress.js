@@ -124,6 +124,12 @@ function weakRows(hist) {
   }).filter((r) => r.total >= 5).sort((a, b) => a.now - b.now);
 }
 
+/** The weakness with the lowest first-try rate (5+ tries), or null. */
+export function weakest(data) {
+  const r = weakRows(data.history || {})[0];
+  return r ? r.w : null;
+}
+
 function weakHtml(hist) {
   const rows = weakRows(hist);
   if (!rows.length) return '<p class="hint">Solve a few puzzles of each kind and your first-try rate for each weakness shows here, weakest first.</p>';

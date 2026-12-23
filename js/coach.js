@@ -465,7 +465,8 @@ export function createCoach(ctx) {
     const mins = real.reduce((m, t) => m + (t.mins || 0), 0);
     const startBtn = next < 0
       ? `<p class="today-done">${real.length ? 'Done for today ✓ See you tomorrow.' : 'Rest day. See you tomorrow.'}</p>`
-      : `<a class="btn primary start-btn" href="${esc(tasks[next].href || '#coach')}" ${ext(tasks[next].href)}>${started ? `Next: ${esc(tasks[next].text)} →` : "Start today's training →"}</a>`;
+      : `<a class="btn primary start-btn" href="${esc(tasks[next].href || '#coach')}" ${ext(tasks[next].href)}>${started ? `Next: ${esc(tasks[next].text)} →` : "Start today's training →"}</a>
+        <a class="btn ghost quick-btn" href="#quick">Only got 5 minutes?</a>`;
 
     const opLine = ops.length ? `<div class="op-lines">${ops.map((o) => {
       const r = repForOpening(o);
@@ -610,7 +611,7 @@ export function createCoach(ctx) {
         const playedSan = g.moves[i];
         const bestSan = new Chess(fens[i]).move({ from: bestMove.slice(0, 2), to: bestMove.slice(2, 4), promotion: bestMove[4] }).san;
         const fmt = (v) => (Math.abs(v) >= 1500 ? (v > 0 ? 'winning' : 'losing') : `${v > 0 ? '+' : ''}${(v / 100).toFixed(1)}`);
-        found.push({
+        const item = {
           id: `my-${Math.random().toString(36).slice(2, 10)}`,
           title: `vs ${g.opponent} · move ${Math.floor(i / 2) + 1}`,
           fen: fens[i], line, last: i > 0 ? ucis[i - 1] : null,
@@ -618,11 +619,100 @@ export function createCoach(ctx) {
           elo: g.myRating ? String(g.myRating) : undefined,
           set: `My mistakes · ${c.username}`, setId: `mistakes-${c.username.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
           created: Date.now(), source: g.url,
-        });
+        };
+        Object.defineProperty(item, 'drop', { value: before - after }); // how much it cost; not saved
+        found.push(item);
       }
     }
     c.mistakeStats = stats;
     return found;
+  }
+
+  // ------------------------------------------------------------ analyse my last game
+
+  // The chess.com name for this card is kept on this device only (not in backups), so a shared
+  // backup or a family computer doesn't mix up whose games are checked.
+  const DEVICE_USER = 'book-moves:device:chesscom-user';
+  const deviceUser = () => { try { return localStorage.getItem(DEVICE_USER) || ''; } catch { return ''; } };
+  let lastGame = null; // { busy, msg, error, result }
+
+  async function latestGame(username) {
+    const u = encodeURIComponent(username.trim().toLowerCase());
+    const archives = await fetchJson(`${API}${u}/games/archives`);
+    const months = (archives.archives || []).slice().reverse();
+    for (const url of months.slice(0, 3)) {
+      const m = await fetchJson(url);
+      const g = (m.games || []).reverse().find((x) => x.rules === 'chess' && x.pgn);
+      if (g) return fromChessCom(g, username.trim().toLowerCase());
+    }
+    return null;
+  }
+
+  async function analyseLastGame(username) {
+    const set = (x) => { lastGame = { ...lastGame, ...x }; const el = document.getElementById('lastgame-body'); if (el) el.innerHTML = lastGameBody(); };
+    set({ busy: true, error: '', result: null, msg: 'Fetching your latest game from chess.com…' });
+    try { localStorage.setItem(DEVICE_USER, username); } catch { /* not saved */ }
+    try {
+      const g = await latestGame(username);
+      if (!g) throw new Error('No standard chess games found for that username in the last three months.');
+      const c = coach();
+      const keepStats = c.mistakeStats;
+      stopRequested = false;
+      const found = await scanMistakes([g], (t, frac) => set({ msg: `Stockfish is checking your moves… ${Math.round(frac * 100)}%` }));
+      c.mistakeStats = keepStats;
+      const top = found.sort((a, b) => b.drop - a.drop).slice(0, 3);
+      const data = getData();
+      const setId = `mistakes-${username.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+      const have = new Map(data.myPuzzles.filter((p) => p.setId === setId).map((p) => [`${p.fen}|${p.line[0]}`, p]));
+      const q = (data.puzzleReview ||= {});
+      const today = dayKey(Date.now());
+      const ids = [];
+      for (const p of top) {
+        const old = have.get(`${p.fen}|${p.line[0]}`);
+        const keep = old || Object.assign(p, { set: `My mistakes · ${username}`, setId, inReview: true });
+        if (!old) data.myPuzzles.push(keep);
+        keep.inReview = true;
+        q[keep.id] = { due: today, step: 0 };
+        ids.push(keep.id);
+      }
+      persist();
+      set({ busy: false, msg: '', result: { g, items: top.map((p, i) => ({ ...p, id: ids[i] })) } });
+    } catch (err) {
+      set({ busy: false, msg: '', error: err.message || 'Something went wrong. Try again.' });
+    }
+  }
+
+  function lastGameBody() {
+    const s = lastGame || {};
+    if (s.busy) return `<p class="lg-msg" role="status"><span class="spinner" aria-hidden="true"></span> ${esc(s.msg || '')}</p>`;
+    const r = s.result;
+    let out = s.error ? `<p class="form-msg error" role="alert">${esc(s.error)}</p>` : '';
+    if (r) {
+      const res = { W: 'won', L: 'lost', D: 'drew' }[r.g.result] || 'played';
+      out += `<p>You ${res} against ${esc(r.g.opponent)} as ${r.g.color === 'w' ? 'White' : 'Black'}${r.g.url ? ` · <a href="${esc(r.g.url)}" target="_blank" rel="noopener">see the game</a>` : ''}.</p>`;
+      out += r.items.length
+        ? `<ol class="lg-list">${r.items.map((p) => `<li><strong>${esc(p.title.replace(/^vs .*? · m/, 'M'))}</strong>: ${esc(p.pattern.replace(/^In the game y/, 'Y'))}.</li>`).join('')}</ol>
+           <p class="hint">${r.items.length === 1 ? "It's now a puzzle" : `These ${r.items.length} are now puzzles`} in your review: due today, then back in 1, 3 and 7 days.</p>
+           <p><a class="btn primary" href="#puzzles-review">Solve ${r.items.length === 1 ? 'it' : `these ${r.items.length}`} now →</a></p>`
+        : '<p>No big mistakes in that game. Nicely played.</p>';
+    }
+    return out;
+  }
+
+  function lastGameHtml() {
+    const name = deviceUser() || coach().username || '';
+    return `
+    <section class="card lastgame" id="coach-lastgame" aria-labelledby="lg-title">
+      <h2 class="label" id="lg-title">Analyse my last game</h2>
+      <p class="hint">Stockfish checks your latest chess.com game and turns your three worst moments into puzzles.</p>
+      <form id="lastgame-form" class="row lg-form">
+        <label class="visually-hidden" for="lg-user">chess.com username</label>
+        <input id="lg-user" name="user" required maxlength="40" autocomplete="username" value="${esc(name)}" placeholder="chess.com username">
+        <button class="btn" type="submit" ${lastGame && lastGame.busy ? 'disabled' : ''}>Analyse</button>
+      </form>
+      <p class="hint lg-device">Your username is remembered on this device only.</p>
+      <div id="lastgame-body">${lastGameBody()}</div>
+    </section>`;
   }
 
   // ------------------------------------------------------------ page
@@ -945,6 +1035,7 @@ Keep it in plain words and only use figures from my games.`;
         <p class="meta"><span>Level ${LEVELS.indexOf(inp.lvl) + 1} · ${inp.lvl.name}</span><button class="linklike" type="button" data-coach="manual-form" data-edit="1">Edit plan</button></p>
       </div></div>
       ${planHtml(plan, true)}
+      ${lastGameHtml()}
       ${progressHtml(getData(), esc)}
       ${backupCard()}
       <details class="about-plan">
@@ -1082,6 +1173,7 @@ Keep it in plain words and only use figures from my games.`;
         </div>
       </div>
       ${planHtml(plan, false)}
+      ${lastGameHtml()}
       ${progressHtml(getData(), esc)}
       ${backupCard()}
       <div class="section-head"><h2 class="section-title">Your games</h2></div>
@@ -1132,6 +1224,12 @@ Keep it in plain words and only use figures from my games.`;
   // ------------------------------------------------------------ events
 
   app.addEventListener('submit', async (e) => {
+    if (e.target.id === 'lastgame-form') {
+      e.preventDefault();
+      const u = String(new FormData(e.target).get('user') || '').trim();
+      if (u && !(lastGame && lastGame.busy)) analyseLastGame(u);
+      return;
+    }
     if (e.target.id === 'manual-form') {
       e.preventDefault();
       const f = new FormData(e.target);

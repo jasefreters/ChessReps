@@ -159,7 +159,7 @@ export function createTactics(ctx) {
       </div>
       ${backupCard()}
       ${reviewHtml()}
-      <p class="row"><a class="btn small ghost" href="#progress">Your progress →</a></p>
+      <p class="row"><a class="btn small" href="#quick">5-minute session</a><a class="btn small ghost" href="#progress">Your progress →</a></p>
       <ul class="rep-list" id="tac-sets"><li class="empty">Loading puzzles…</li></ul>
 
       <div class="section-head">

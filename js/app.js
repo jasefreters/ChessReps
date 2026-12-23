@@ -6,7 +6,8 @@ import { schedule, introduce, dayKey, startOfDay, DAY, MINUTE } from './srs.js';
 import { loadData, saveData, defaultData, normalize, backupDue, backupAsked, backupReason } from './store.js';
 import { enrolMistakes } from './review.js';
 import { seedHistory } from './activity.js';
-import { progressHtml, checkMilestones, weekReport } from './progress.js';
+import { progressHtml, checkMilestones, weekReport, weakest } from './progress.js';
+import { dueIds } from './review.js';
 import { SAMPLES } from './samples.js';
 import { loadOpenings, searchOpenings, numbered, guessColor } from './library.js';
 import { isDue } from './srs.js';
@@ -158,6 +159,55 @@ function lineHtml(sans, clickable = false) {
 
 const arrowOf = (edge, kind) => ({ from: edge.uci.slice(0, 2), to: edge.uci.slice(2, 4), kind });
 
+// ---------------------------------------------------------------- 5-minute session
+
+// The most useful 5 minutes from what's due: missed puzzles first, then opening moves due, then the
+// weakest kind of puzzle, then a thinking game. A bar counts down; when time's up you finish the one
+// you're on (no cutting off a puzzle half-way).
+const QUICK_KEY = 'book-moves:quick';
+const QUICK_MS = 5 * 60 * 1000;
+let quickTimer = null;
+
+function quickSteps() {
+  const steps = [];
+  const due = dueIds(data).length;
+  if (due) steps.push({ href: '#puzzles-review', text: `Review ${plural(Math.min(due, 10), 'missed puzzle')}` });
+  const repDue = data.repertoires.reduce((n, r) => n + R.stats(r).due, 0);
+  if (repDue) steps.push({ href: '#train-all', text: `Opening moves due (${repDue})` });
+  const w = weakest(data);
+  steps.push(w ? { href: `#puzzles-theme-${w}`, text: 'Puzzles on your weakest spot' } : { href: '#puzzles-l2', text: 'A few puzzles' });
+  steps.push({ href: '#drill-threat', text: "What's the threat?" });
+  return steps;
+}
+
+function quickState() {
+  try { return JSON.parse(sessionStorage.getItem(QUICK_KEY)) || null; } catch { return null; }
+}
+
+function startQuick() {
+  const steps = quickSteps();
+  try { sessionStorage.setItem(QUICK_KEY, JSON.stringify({ end: Date.now() + QUICK_MS, steps, i: 0 })); } catch { /* bar won't show */ }
+  location.replace(steps[0].href);
+}
+
+function updateQuick() {
+  const bar = document.getElementById('quick-bar');
+  const q = quickState();
+  if (!bar) return;
+  if (!q) { bar.hidden = true; clearInterval(quickTimer); quickTimer = null; return; }
+  const left = Math.max(0, q.end - Date.now());
+  const next = q.steps[q.i + 1];
+  const mm = Math.floor(left / 60000);
+  const ss = String(Math.floor((left % 60000) / 1000)).padStart(2, '0');
+  bar.hidden = false;
+  bar.classList.toggle('over', !left);
+  const html = left
+    ? `<span class="qb-time"><span aria-hidden="true">⏱</span> ${mm}:${ss}</span><span class="qb-text">5-minute session · ${esc(q.steps[q.i].text)}</span>${next ? `<button class="btn small" type="button" data-act="quick-next">Next: ${esc(next.text)}</button>` : ''}<button class="btn small ghost" type="button" data-act="quick-end">End</button>`
+    : `<span class="qb-time">✓ 5 minutes done</span><span class="qb-text">Finish the one you're on, then you're done.</span><button class="btn small primary" type="button" data-act="quick-end">Done</button>`;
+  if (bar.dataset.html !== html) { bar.innerHTML = html; bar.dataset.html = html; }
+  if (!quickTimer) quickTimer = setInterval(updateQuick, 1000);
+}
+
 // ---------------------------------------------------------------- routing
 
 function route() {
@@ -176,6 +226,7 @@ function route() {
     const onCoach = h.startsWith('coach') || h === 'progress';
     a.classList.toggle('active', target === 'tactics' ? onTactics : target === 'coach' ? onCoach : !onTactics && !onCoach);
   });
+  if (h === 'quick') return startQuick();
   if (h === 'coach' || h.startsWith('coach-')) coachView.render(h);
   else if (h === 'progress') renderProgress();
   else if (h === 'tactics') tactics.renderIndex();
@@ -618,6 +669,54 @@ function editorJump(count) {
 
 // ---------------------------------------------------------------- lines
 
+/**
+ * The repertoire as a move tree, at a glance: a run of single moves sits on one line and each branch
+ * point indents. Your moves are coloured by how well you know them. Capped so big repertoires stay quick.
+ */
+function treeHtml(rep) {
+  let budget = 600;
+  const state = (key) => {
+    const c = rep.cards[key];
+    if (!c || c.state === 'new') return ['new', 'not learned yet'];
+    if (c.state === 'review') return ['known', 'known'];
+    return ['learning', 'learning'];
+  };
+  const seen = new Set([rep.root]);
+  const chip = (key, san, ply, first) => {
+    const mine = R.sideToMove(key) === rep.color;
+    const n = Math.floor(ply / 2) + 1;
+    const num = ply % 2 === 0 ? `${n}.` : first ? `${n}…` : '';
+    if (!mine) return `<span class="mv">${num}${esc(san)}</span>`;
+    const [cls, word] = state(key);
+    return `<span class="mv mine ${cls}" title="${word}">${num}${esc(san)}<span class="visually-hidden"> (${word})</span></span>`;
+  };
+  const walk = (key, ply) => {
+    let out = '';
+    let first = true;
+    for (;;) {
+      const list = R.edges(rep, key).filter(([, e]) => !seen.has(e.to));
+      if (!list.length || budget <= 0) return out + (budget <= 0 && list.length ? ' <span class="mv more">…</span>' : '');
+      if (list.length === 1) {
+        const [san, e] = list[0];
+        budget--;
+        out += chip(key, san, ply, first);
+        first = false;
+        seen.add(e.to);
+        key = e.to;
+        ply++;
+        continue;
+      }
+      return out + `<ul>${list.map(([san, e]) => {
+        budget--;
+        seen.add(e.to);
+        return `<li>${chip(key, san, ply, true)}${walk(e.to, ply + 1)}</li>`;
+      }).join('')}</ul>`;
+    }
+  };
+  const startPly = R.sideToMove(rep.root) === 'b' ? 1 : 0;
+  return `<div class="tree">${walk(rep.root, startPly)}</div>`;
+}
+
 function renderLines(id) {
   const rep = findRep(id);
   if (!rep) return go('home');
@@ -638,6 +737,12 @@ function renderLines(id) {
       <button class="btn primary" type="button" data-act="train" data-id="${rep.id}" ${targets.size ? '' : 'disabled'}>${batch.newKeys.size ? `Learn the next ${plural(batch.active.length, 'line')}` : 'Train'}</button>
       <a class="btn" href="#edit-${rep.id}">Edit moves</a>
     </div>
+    ${batch.all.length ? `<details class="card tree-box" open>
+      <summary><h2 class="label">At a glance</h2></summary>
+      <p class="tree-key hint"><span class="mv mine known">known</span> <span class="mv mine learning">learning</span> <span class="mv mine new">not learned yet</span> <span class="mv">their move</span></p>
+      ${treeHtml(rep)}
+    </details>
+    <h2 class="label lines-label">Lines</h2>` : ''}
     ${batch.all.length ? `<ol class="line-list">${batch.all.map((l, i) => {
       const st = activeIds.has(l.id) ? 'active' : R.lineStatus(rep, l);
       const name = R.lineName(rep, l);
@@ -1030,6 +1135,19 @@ const actions = {
     download(name, JSON.stringify(data), 'text/plain');
     done('Backup file saved. Email it to yourself or put it on a USB or cloud drive, then use Restore backup on the other device.');
   },
+  'quick-next': () => {
+    const q = quickState();
+    if (!q || !q.steps[q.i + 1]) return;
+    q.i++;
+    sessionStorage.setItem(QUICK_KEY, JSON.stringify(q));
+    location.hash = q.steps[q.i].href;
+    updateQuick();
+  },
+  'quick-end': () => {
+    try { sessionStorage.removeItem(QUICK_KEY); } catch { /* fine */ }
+    updateQuick();
+    if (!location.hash.startsWith('#coach')) go('coach');
+  },
   'share-week': async () => {
     const { text } = weekReport(data);
     try {
@@ -1212,6 +1330,11 @@ app.addEventListener('click', (e) => {
   if (fn) fn(el);
 });
 
+document.getElementById('quick-bar')?.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (el && actions[el.dataset.act]) actions[el.dataset.act](el);
+});
+
 app.addEventListener('submit', (e) => {
   if (e.target.id !== 'new-rep-form') return;
   e.preventDefault();
@@ -1310,7 +1433,8 @@ if (soundBtn) {
 }
 
 window.addEventListener('hashchange', route);
-window.addEventListener('hashchange', () => setTimeout(updateRing, 0));
+window.addEventListener('hashchange', () => setTimeout(() => { updateRing(); updateQuick(); }, 0));
 persist();
 route();
 updateRing();
+updateQuick();
