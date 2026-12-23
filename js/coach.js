@@ -1,0 +1,627 @@
+// My Coach: a training program built from a player's own games.
+// Games come from chess.com's public API (just a username, no sign-in) or an
+// uploaded PGN file. Everything is worked out in the browser; only a summary
+// and the plan's ticks are saved, in this browser.
+
+import { Chess } from './chesslib.js';
+import * as R from './repertoire.js';
+import { loadOpenings } from './library.js';
+import { buildPreset, mergeInto } from './presets.js';
+import { analyse, stop as stopEngine } from './engine.js';
+
+const API = 'https://api.chess.com/pub/player/';
+const DRAWS = new Set(['agreed', 'repetition', 'stalemate', 'insufficient', '50move', 'timevsinsufficient']);
+const LEVELS = [
+  { id: 'l1', name: 'Beginner', hi: 799 }, { id: 'l2', name: 'Improving', hi: 1099 }, { id: 'l3', name: 'Club', hi: 1399 },
+  { id: 'l4', name: 'Strong club', hi: 1699 }, { id: 'l5', name: 'Advanced', hi: 9999 },
+];
+const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+export function createCoach(ctx) {
+  const { app, getData, persist, toast, esc, plural, go } = ctx;
+  let games = null; // this visit's loaded games (not saved)
+  let busy = false;
+
+  const coach = () => {
+    const d = getData();
+    if (!d.coach) d.coach = { username: '', history: [], done: {}, report: null, mistakesSet: null };
+    return d.coach;
+  };
+
+  // ------------------------------------------------------------ loading games
+
+  async function fetchJson(url) {
+    const r = await fetch(url);
+    if (r.status === 404) throw new Error('No chess.com player with that username.');
+    if (!r.ok) throw new Error(`chess.com didn't answer (error ${r.status}). Try again in a minute.`);
+    return r.json();
+  }
+
+  async function loadChessCom(username, progress) {
+    const u = encodeURIComponent(username.trim().toLowerCase());
+    progress('Fetching your profile and ratings…');
+    const [profile, stats, archives] = await Promise.all([
+      fetchJson(`${API}${u}`), fetchJson(`${API}${u}/stats`), fetchJson(`${API}${u}/games/archives`),
+    ]);
+    const months = (archives.archives || []).slice().reverse();
+    const list = [];
+    for (let i = 0; i < months.length && i < 12 && list.length < 300; i++) {
+      progress(`Fetching games… ${list.length} so far`);
+      const m = await fetchJson(months[i]);
+      for (const g of (m.games || []).reverse()) if (g.rules === 'chess' && g.pgn) list.push(g);
+      if (list.length >= 120 && i >= 2) break;
+    }
+    const me = profile.username.toLowerCase();
+    return { profile, stats, games: list.slice(0, 300).map((g) => fromChessCom(g, me)).filter(Boolean) };
+  }
+
+  function fromChessCom(g, me) {
+    const color = g.white.username.toLowerCase() === me ? 'w' : g.black.username.toLowerCase() === me ? 'b' : null;
+    if (!color) return null;
+    const mine = color === 'w' ? g.white : g.black;
+    const theirs = color === 'w' ? g.black : g.white;
+    return {
+      url: g.url, pgn: g.pgn, color, end: g.end_time * 1000, timeClass: g.time_class, timeControl: g.time_control,
+      rated: g.rated, myRating: mine.rating, oppRating: theirs.rating, opponent: theirs.username,
+      result: mine.result === 'win' ? 'W' : DRAWS.has(mine.result) ? 'D' : 'L', how: mine.result === 'win' ? theirs.result : mine.result,
+      accuracy: g.accuracies ? g.accuracies[color === 'w' ? 'white' : 'black'] : null,
+    };
+  }
+
+  /** Games from an uploaded PGN file: the username says which side is yours. */
+  function fromPgnFile(text, username) {
+    const me = username.trim().toLowerCase();
+    const out = [];
+    for (const chunk of text.split(/(?=\[Event\s)/)) {
+      const tag = (n) => (new RegExp(`\\[${n}\\s+"([^"]*)"\\]`).exec(chunk) || [])[1] || '';
+      const white = tag('White').toLowerCase();
+      const black = tag('Black').toLowerCase();
+      const color = white === me ? 'w' : black === me ? 'b' : null;
+      if (!color || /\[(SetUp|FEN)\s/.test(chunk)) continue;
+      const res = tag('Result');
+      const result = res === '1/2-1/2' ? 'D' : (res === '1-0') === (color === 'w') ? 'W' : res === '*' ? null : 'L';
+      if (!result) continue;
+      const tc = tag('TimeControl');
+      const base = Number(tc.split('+')[0]) || 0;
+      const date = (tag('UTCDate') || tag('Date')).replace(/\./g, '-');
+      const time = tag('UTCTime') || '12:00:00';
+      const end = Date.parse(`${date}T${time}Z`) || Date.now();
+      out.push({
+        url: tag('Link') || tag('Site'), pgn: chunk, color, end, timeControl: tc, rated: true,
+        timeClass: !base ? 'unknown' : base < 180 ? 'bullet' : base < 600 ? 'blitz' : base < 3600 ? 'rapid' : 'daily',
+        myRating: Number(tag(color === 'w' ? 'WhiteElo' : 'BlackElo')) || null,
+        oppRating: Number(tag(color === 'w' ? 'BlackElo' : 'WhiteElo')) || null,
+        opponent: color === 'w' ? tag('Black') : tag('White'), result,
+        how: /time/i.test(tag('Termination')) ? 'timeout' : /checkmate/i.test(tag('Termination')) ? 'checkmated' : 'resigned',
+        accuracy: null,
+      });
+    }
+    return out.sort((a, b) => b.end - a.end);
+  }
+
+  // ------------------------------------------------------------ analysis
+
+  async function openingIndex() {
+    const rows = await loadOpenings();
+    const map = new Map();
+    for (const o of rows) if (!map.has(o.moves)) map.set(o.moves, o.name);
+    return map;
+  }
+
+  function parseGame(g) {
+    if (g.moves) return;
+    const c = new Chess();
+    try { c.loadPgn(g.pgn); } catch { g.moves = []; return; }
+    g.moves = c.history();
+    g.clocks = [...g.pgn.matchAll(/\[%clk (\d+):(\d+):([\d.]+)\]/g)].map((m) => Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]));
+  }
+
+  async function analyseGames(list) {
+    const idx = await openingIndex();
+    for (const g of list) {
+      parseGame(g);
+      let name = null;
+      let key = '';
+      for (let i = 0; i < Math.min(g.moves.length, 24); i++) {
+        key = key ? `${key} ${g.moves[i]}` : g.moves[i];
+        if (idx.has(key)) name = idx.get(key);
+      }
+      g.opening = name || 'Unknown opening';
+      g.family = g.opening.split(':')[0];
+      g.fullMoves = Math.ceil(g.moves.length / 2);
+    }
+    const score = (arr) => (arr.length ? (arr.filter((g) => g.result === 'W').length + 0.5 * arr.filter((g) => g.result === 'D').length) / arr.length : 0);
+    const wdl = (arr) => ({ n: arr.length, w: arr.filter((g) => g.result === 'W').length, d: arr.filter((g) => g.result === 'D').length, l: arr.filter((g) => g.result === 'L').length, score: score(arr) });
+
+    // Openings by colour and family
+    const openings = { w: [], b: [] };
+    for (const col of ['w', 'b']) {
+      const fam = new Map();
+      for (const g of list.filter((x) => x.color === col)) {
+        if (!fam.has(g.family)) fam.set(g.family, []);
+        fam.get(g.family).push(g);
+      }
+      for (const [family, arr] of fam) {
+        const lines = new Map();
+        for (const g of arr) lines.set(g.opening, (lines.get(g.opening) || 0) + 1);
+        const firstMoves = arr[0].moves.slice(0, 2).join(' ');
+        openings[col].push({ family, ...wdl(arr), main: [...lines].sort((a, b) => b[1] - a[1])[0][0], firstMoves });
+      }
+      openings[col].sort((a, b) => b.n - a.n);
+    }
+
+    // Habits
+    const losses = list.filter((g) => g.result === 'L');
+    const timeLosses = losses.filter((g) => g.how === 'timeout');
+    const phase = (g) => (g.fullMoves <= 20 ? 'opening' : g.fullMoves <= 40 ? 'middlegame' : 'endgame');
+    const lossPhase = { opening: 0, middlegame: 0, endgame: 0 };
+    for (const g of losses) lossPhase[phase(g)]++;
+    const byEnd = list.slice().sort((a, b) => a.end - b.end);
+    const afterLoss = [];
+    const afterWin = [];
+    for (let i = 1; i < byEnd.length; i++) {
+      if (byEnd[i].end - byEnd[i - 1].end > 3 * 3600 * 1000) continue; // only the same session
+      if (byEnd[i - 1].result === 'L') afterLoss.push(byEnd[i]);
+      if (byEnd[i - 1].result === 'W') afterWin.push(byEnd[i]);
+    }
+    const slot = (g) => { const h = new Date(g.end).getHours(); return h < 6 ? 'Night (12–6am)' : h < 12 ? 'Morning' : h < 18 ? 'Afternoon' : 'Evening'; };
+    const slots = {};
+    for (const g of list) (slots[slot(g)] ||= []).push(g);
+    const timeTrouble = losses.filter((g) => {
+      const base = Number(String(g.timeControl).split('+')[0]) || 0;
+      const mine = (g.clocks || []).filter((_, i) => (i % 2 === 0) === (g.color === 'w'));
+      return base && mine.length && mine[mine.length - 1] < Math.max(10, base * 0.05);
+    });
+    const acc = list.filter((g) => typeof g.accuracy === 'number');
+    const classes = {};
+    for (const g of list) (classes[g.timeClass] ||= []).push(g);
+    const main = Object.entries(classes).sort((a, b) => b[1].length - a[1].length)[0];
+
+    return {
+      games: list.length,
+      from: Math.min(...list.map((g) => g.end)),
+      to: Math.max(...list.map((g) => g.end)),
+      overall: wdl(list), white: wdl(list.filter((g) => g.color === 'w')), black: wdl(list.filter((g) => g.color === 'b')),
+      byClass: Object.fromEntries(Object.entries(classes).map(([k, v]) => [k, wdl(v)])),
+      mainClass: main ? main[0] : null,
+      trend: list.filter((g) => main && g.timeClass === main[0] && g.myRating).sort((a, b) => a.end - b.end).map((g) => g.myRating),
+      openings,
+      habits: {
+        losses: losses.length, timeLosses: timeLosses.length, timeTrouble: timeTrouble.length, lossPhase,
+        afterLoss: wdl(afterLoss), afterWin: wdl(afterWin),
+        slots: Object.fromEntries(Object.entries(slots).map(([k, v]) => [k, wdl(v)])),
+        accuracy: acc.length ? acc.reduce((a, g) => a + g.accuracy, 0) / acc.length : null, accuracyGames: acc.length,
+        shortLosses: losses.filter((g) => g.fullMoves <= 15).length,
+      },
+    };
+  }
+
+  function ratingsFrom(stats) {
+    const r = {};
+    for (const [k, label] of [['chess_rapid', 'Rapid'], ['chess_blitz', 'Blitz'], ['chess_bullet', 'Bullet'], ['chess_daily', 'Daily']]) {
+      if (stats && stats[k] && stats[k].last) r[label] = stats[k].last.rating;
+    }
+    if (stats && stats.tactics && stats.tactics.highest) r.Puzzles = stats.tactics.highest.rating;
+    return r;
+  }
+
+  // ------------------------------------------------------------ the plan
+
+  function puzzleLevel(report) {
+    const rating = report.ratings.Rapid || report.ratings.Blitz || report.ratings.Bullet || report.ratings.Daily || 1000;
+    return LEVELS.find((l) => rating <= l.hi) || LEVELS[4];
+  }
+
+  function weakOpenings(report) {
+    const all = [];
+    for (const col of ['w', 'b']) for (const o of report.analysis.openings[col]) if (o.n >= 3 && o.family !== 'Unknown opening') all.push({ ...o, color: col });
+    return all.filter((o) => o.score < 0.5).sort((a, b) => a.score - b.score || b.n - a.n).slice(0, 3);
+  }
+
+  function buildPlan(report) {
+    const c = coach();
+    const lvl = puzzleLevel(report);
+    const weak = weakOpenings(report);
+    const h = report.analysis.habits;
+    const mistakes = c.mistakesSet;
+    const repFor = (o) => getData().repertoires.find((r) => r.presetId === `coach:${o.color}:${o.family}`);
+    const opTask = (o) => {
+      const rep = o && repFor(o);
+      if (!o) return { text: 'Openings: review whatever is due', href: '#train-all' };
+      return rep
+        ? { text: `Openings: learn 3 lines of ${o.family} (${o.color === 'w' ? 'White' : 'Black'})`, href: `#train-${rep.id}` }
+        : { text: `Openings: build a repertoire for ${o.family} as ${o.color === 'w' ? 'White' : 'Black'} (see Openings below), then learn 3 lines`, href: '#coach-openings' };
+    };
+    const puz = (n) => ({ text: `Puzzles: ${n} at Level ${LEVELS.indexOf(lvl) + 1} · ${lvl.name}`, href: `#puzzles-${lvl.id}` });
+    const mist = (n) => (mistakes ? { text: `Your mistakes: ${n} puzzles from your own games`, href: `#puzzles-set-${mistakes}` } : { text: 'Your mistakes: scan your games below to make puzzles from them', href: '#coach-mistakes' });
+    const play = (extra) => ({ text: `Play one ${report.analysis.mainClass === 'bullet' || report.analysis.mainClass === 'blitz' ? '15|10' : 'rapid'} game on chess.com${extra ? `, ${extra}` : ''}, then come back and look at the analysis`, href: 'https://www.chess.com/play/online' });
+    const habit = [];
+    if (h.losses && h.timeLosses / h.losses >= 0.2) habit.push('In every game, keep at least a third of your clock by move 20');
+    if (h.afterLoss.n >= 5 && h.afterLoss.score < h.afterWin.score - 0.1) habit.push('After a loss, take a 10-minute break before the next game');
+    if (h.losses && h.lossPhase.opening / h.losses >= 0.35) habit.push('Before each move in the first 15 moves, check: is anything of mine undefended?');
+    const hab = habit.length ? { text: `Habit: ${habit[0]}`, href: null } : null;
+    const days = [
+      [opTask(weak[0]), puz(10)],
+      [mist(5), puz(10)],
+      [opTask(weak[1] || weak[0]), puz(5)],
+      [puz(15), play(hab ? habit[0].toLowerCase() : '')],
+      [mist(5), opTask(weak[2] || weak[0])],
+      [play('longer time control'), puz(10)],
+      [{ text: 'Openings: review whatever is due', href: '#train-all' }, { text: 'Rest, or replay a puzzle set you found hard', href: '#tactics' }],
+    ];
+    if (hab) days.forEach((d) => d.push(hab));
+    return days;
+  }
+
+  // ------------------------------------------------------------ building repertoires for weak openings
+
+  async function buildRepertoire(color, family, firstMoves) {
+    const rows = await loadOpenings();
+    const base = rows.filter((o) => o.name.split(':')[0] === family).sort((a, b) => a.plies - b.plies)[0];
+    if (!base) throw new Error(`No Lichess lines found for ${family}.`);
+    const preset = { id: `coach-${color}-${family}`, name: `${family} (${color === 'w' ? 'White' : 'Black'})`, color, family: new RegExp(`^${family.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(:|$)`), starts: base.moves };
+    const built = buildPreset(preset, rows);
+    const rep = R.createRepertoire({ name: preset.name, color });
+    rep.presetId = `coach:${color}:${family}`;
+    rep.trimmed = true;
+    rep.rankedV = 2;
+    mergeInto(rep, built.rep);
+    getData().repertoires.push(rep);
+    persist();
+    return rep;
+  }
+
+  // ------------------------------------------------------------ puzzles from your own mistakes
+
+  const val = (r) => (r.mate !== null && r.mate !== undefined ? (r.mate > 0 ? 1500 : -1500) : Math.max(-1500, Math.min(1500, r.cp || 0)));
+
+  async function scanMistakes(list, progress) {
+    const c = coach();
+    const found = [];
+    for (let gi = 0; gi < list.length; gi++) {
+      const g = list[gi];
+      parseGame(g);
+      const board = new Chess();
+      const evals = []; // side-to-move score at each ply, from ply 8
+      const fens = [];
+      const ucis = [];
+      for (const san of g.moves.slice(0, 120)) {
+        fens.push(board.fen());
+        const mv = board.move(san);
+        ucis.push(mv.from + mv.to + (mv.promotion || ''));
+      }
+      fens.push(board.fen());
+      const start = Math.min(8, fens.length);
+      for (let i = start; i < fens.length; i++) {
+        progress(`Checking game ${gi + 1} of ${list.length} · move ${Math.ceil(i / 2)}`);
+        if (new Chess(fens[i]).isGameOver()) { evals[i] = null; continue; }
+        evals[i] = await analyse(fens[i], { depth: 12, movetime: 120 });
+      }
+      for (let i = start; i < fens.length - 1; i++) {
+        const myTurn = (i % 2 === 0) === (g.color === 'w');
+        if (!myTurn || !evals[i]) continue;
+        const before = val(evals[i]);
+        const after = evals[i + 1] ? -val(evals[i + 1]) : (new Chess(fens[i + 1]).isCheckmate() ? 1500 : 0);
+        if (before - after < 200 || before < -200 || after >= 300) continue;
+        const best = evals[i].pv && evals[i].pv[0];
+        if (!best || best === ucis[i]) continue;
+        // The solution: the engine's best move, or the whole mating line when there is one (up to 7 plies).
+        let line = [best];
+        if (evals[i].mate > 0) line = evals[i].pv.slice(0, Math.min(7, evals[i].mate * 2 - 1));
+        const test = new Chess(fens[i]);
+        try { for (const u of line) test.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); } catch { continue; }
+        const playedSan = g.moves[i];
+        const bestSan = new Chess(fens[i]).move({ from: best.slice(0, 2), to: best.slice(2, 4), promotion: best[4] }).san;
+        const fmt = (v) => (Math.abs(v) >= 1500 ? (v > 0 ? 'winning' : 'losing') : `${v > 0 ? '+' : ''}${(v / 100).toFixed(1)}`);
+        found.push({
+          id: `my-${Math.random().toString(36).slice(2, 10)}`,
+          title: `vs ${g.opponent} · move ${Math.floor(i / 2) + 1}`,
+          fen: fens[i], line, last: i > 0 ? ucis[i - 1] : null,
+          pattern: `In the game you played ${playedSan} (${fmt(after)}); ${bestSan} keeps ${fmt(before)}`,
+          elo: g.myRating ? String(g.myRating) : undefined,
+          set: `My mistakes · ${c.username}`, setId: `mistakes-${c.username.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+          created: Date.now(), source: g.url,
+        });
+      }
+    }
+    return found;
+  }
+
+  // ------------------------------------------------------------ page
+
+  /** Monday of this week, in local time (YYYY-MM-DD): the plan's ticks reset each week. */
+  function weekStart() {
+    const d = new Date();
+    d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function pct(x) { return `${Math.round(x * 100)}%`; }
+  function wdlText(o) { return `${o.w}W ${o.d}D ${o.l}L`; }
+
+  function sparkline(values) {
+    if (values.length < 3) return '';
+    const w = 280;
+    const h = 56;
+    const lo = Math.min(...values);
+    const hi = Math.max(...values);
+    const span = hi - lo || 1;
+    const pts = values.map((v, i) => `${((i / (values.length - 1)) * w).toFixed(1)},${(h - 4 - ((v - lo) / span) * (h - 8)).toFixed(1)}`).join(' ');
+    return `<svg class="spark" viewBox="0 0 ${w} ${h}" role="img" aria-label="Rating from ${values[0]} to ${values[values.length - 1]}"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="${w}" cy="${pts.split(' ').pop().split(',')[1]}" r="3.5" fill="currentColor"/></svg>
+      <p class="hint">${values[0]} → ${values[values.length - 1]} over the last ${values.length} games · low ${lo} · high ${hi}</p>`;
+  }
+
+  function render(hash = '') {
+    const c = coach();
+    if (!c.report) return renderStart();
+    renderReport();
+    // Links from the plan ("#coach-openings") jump to that part of the page.
+    if (hash.startsWith('coach-')) setTimeout(() => document.getElementById(hash)?.scrollIntoView({ block: 'start' }), 60);
+  }
+
+  function renderStart(error = '') {
+    const c = coach();
+    app.innerHTML = `
+    <section class="home coach">
+      <div class="today coach-hero">
+        <div class="today-text">
+          <p class="eyebrow">My Coach</p>
+          <h1>A training plan built from your own games</h1>
+          <p class="sub">Enter a chess.com username. My Coach reads that player's public games and ratings, finds the openings and habits that cost points, turns their mistakes into puzzles, and builds a weekly plan. No sign-in needed.</p>
+        </div>
+      </div>
+      <form id="coach-form" class="card form coach-form" autocomplete="off">
+        <div class="field">
+          <label for="coach-user">chess.com username</label>
+          <input id="coach-user" name="user" required maxlength="40" value="${esc(c.username || '')}" placeholder="e.g. your chess.com username">
+        </div>
+        <div class="row"><button class="btn primary" type="submit" ${busy ? 'disabled' : ''}>Build my plan</button></div>
+        <p class="hint">Not on chess.com? Upload a PGN file of your games instead (from Lichess or anywhere). Put your username in the box first, so My Coach knows which side was you.</p>
+        <label class="btn ghost file-btn">Upload a PGN file<input type="file" id="coach-pgn" accept=".pgn,.txt" hidden></label>
+        <p class="form-msg" id="coach-msg" role="status">${esc(error)}</p>
+      </form>
+    </section>`;
+  }
+
+  async function runAnalysis({ username, file }) {
+    if (busy) return;
+    busy = true;
+    const msg = (t) => { const el = document.getElementById('coach-msg'); if (el) el.textContent = t; };
+    try {
+      let profile = null;
+      let stats = null;
+      let list;
+      if (file) {
+        msg('Reading your PGN file…');
+        list = fromPgnFile(await file.text(), username);
+        if (!list.length) throw new Error(`No games found where "${username}" played White or Black. Check the username matches the name in the file.`);
+      } else {
+        ({ profile, stats, games: list } = await loadChessCom(username, msg));
+        if (!list.length) throw new Error('That player has no standard chess games on chess.com yet.');
+      }
+      msg(`Analysing ${plural(list.length, 'game')}…`);
+      games = list;
+      const analysis = await analyseGames(list);
+      const c = coach();
+      const prev = c.report;
+      const ratings = file
+        ? Object.fromEntries(Object.entries(analysis.byClass).map(([k]) => [k[0].toUpperCase() + k.slice(1), (list.find((g) => g.timeClass === k) || {}).myRating]).filter(([, v]) => v))
+        : ratingsFrom(stats);
+      if (c.username && c.username.toLowerCase() !== username.toLowerCase()) {
+        c.history = [];
+        c.done = {};
+        c.mistakesSet = null;
+      }
+      c.username = profile ? profile.username : username;
+      c.report = {
+        at: Date.now(), source: file ? 'pgn' : 'chess.com', avatar: profile && profile.avatar, title: profile && profile.title,
+        ratings, analysis, prevRatings: prev && prev.username === c.username ? prev.ratings : (c.history[c.history.length - 1] || {}).ratings || null,
+        username: c.username,
+      };
+      c.history.push({ at: Date.now(), ratings });
+      c.history = c.history.slice(-26);
+      persist();
+      busy = false;
+      renderReport();
+    } catch (err) {
+      busy = false;
+      renderStart(err.message || 'Something went wrong. Try again.');
+    }
+  }
+
+  function renderReport() {
+    const c = coach();
+    const rep = c.report;
+    const a = rep.analysis;
+    const plan = buildPlan(rep);
+    const today = (new Date().getDay() + 6) % 7;
+    const weekKey = weekStart();
+    const done = (c.done[weekKey] ||= {});
+    const streak = (() => {
+      let n = 0;
+      for (let i = today; i >= 0; i--) { if (plan[i].every((_, t) => done[`${i}-${t}`])) n++; else if (i !== today) break; }
+      return n;
+    })();
+    const deltas = (k) => (rep.prevRatings && rep.prevRatings[k] && rep.ratings[k] !== rep.prevRatings[k] ? ` <span class="delta ${rep.ratings[k] > rep.prevRatings[k] ? 'up' : 'down'}">${rep.ratings[k] > rep.prevRatings[k] ? '+' : ''}${rep.ratings[k] - rep.prevRatings[k]}</span>` : '');
+    const weak = weakOpenings(rep);
+    const h = a.habits;
+    const lvl = puzzleLevel(rep);
+    const findings = [];
+    if (h.losses) {
+      const tl = h.timeLosses / h.losses;
+      if (tl >= 0.15) findings.push({ tone: 'bad', title: `${pct(tl)} of your losses are on time`, text: 'Play with an increment (e.g. 10|5 or 15|10), and keep at least a third of your clock by move 20.' });
+      if (h.timeTrouble && h.timeTrouble / h.losses >= 0.25) findings.push({ tone: 'bad', title: `You were short of time in ${pct(h.timeTrouble / h.losses)} of losses`, text: 'Spend less time on the opening moves you know; save it for the critical middlegame moments.' });
+      const ph = Object.entries(h.lossPhase).sort((x, y) => y[1] - x[1])[0];
+      findings.push({ tone: ph[0] === 'opening' ? 'bad' : 'ask', title: `Most losses end in the ${ph[0]} (${pct(ph[1] / h.losses)})`, text: ph[0] === 'opening' ? 'Losing early usually means a missed tactic or an undefended piece: your opening study and Level puzzles target this.' : ph[0] === 'middlegame' ? 'Tactics decide most middlegames: daily puzzles and your own mistakes are the best fix.' : 'Practise converting: use Play on after puzzles to finish positions against Stockfish.' });
+      if (h.shortLosses >= 3) findings.push({ tone: 'bad', title: `${plural(h.shortLosses, 'loss')} in 15 moves or fewer`, text: 'Quick losses come from opening traps and hanging pieces. Check every capture and check your opponent has before each move.' });
+    }
+    if (h.afterLoss.n >= 5 && h.afterWin.n >= 5) {
+      const diff = h.afterWin.score - h.afterLoss.score;
+      if (diff >= 0.1) findings.push({ tone: 'bad', title: `You score ${pct(h.afterLoss.score)} after a loss, ${pct(h.afterWin.score)} after a win`, text: 'Tilt costs points: after a loss, stop for 10 minutes or switch to puzzles.' });
+    }
+    const slots = Object.entries(h.slots).filter(([, v]) => v.n >= 5).sort((x, y) => y[1].score - x[1].score);
+    if (slots.length >= 2) findings.push({ tone: 'good', title: `Your best time to play: ${slots[0][0]} (${pct(slots[0][1].score)})`, text: `Your weakest is ${slots[slots.length - 1][0]} (${pct(slots[slots.length - 1][1].score)}). Play rated games when you're at your best.` });
+    if (a.white.n >= 5 && a.black.n >= 5 && Math.abs(a.white.score - a.black.score) >= 0.1) {
+      const worse = a.white.score < a.black.score ? 'White' : 'Black';
+      findings.push({ tone: 'ask', title: `You score ${pct(Math.min(a.white.score, a.black.score))} with ${worse}`, text: `Compared with ${pct(Math.max(a.white.score, a.black.score))} with the other colour, so your ${worse} openings are the place to start.` });
+    }
+    if (h.accuracy !== null) findings.push({ tone: 'ask', title: `Average accuracy ${h.accuracy.toFixed(1)}%`, text: `From the ${plural(h.accuracyGames, 'game')} chess.com analysed. Raising this is mostly about fewer blunders, which the mistakes scan targets.` });
+
+    const openingTable = (col) => {
+      const rows = a.openings[col].filter((o) => o.n >= 2);
+      if (!rows.length) return '<p class="empty">Not enough games yet.</p>';
+      const item = (o) => {
+        const repo = getData().repertoires.find((r) => r.presetId === `coach:${col}:${o.family}`);
+        const isWeak = weak.some((x) => x.family === o.family && x.color === col);
+        return `<li class="${isWeak ? 'weak' : ''}">
+          <div class="op-main"><strong>${esc(o.family)}</strong><span class="hint">${plural(o.n, 'game')} · ${wdlText(o)} · most often ${esc(o.main.replace(`${o.family}: `, '') || o.main)}</span>
+            <div class="bar score-bar"><span style="width:${Math.round(o.score * 100)}%"></span></div></div>
+          <div class="op-side"><span class="op-score ${o.score < 0.45 ? 'low' : o.score >= 0.55 ? 'high' : ''}">${pct(o.score)}</span>
+            ${o.family === 'Unknown opening' ? '' : repo ? `<a class="btn small" href="#lines-${repo.id}">Lines</a>` : `<button class="btn small ${isWeak ? 'primary' : 'ghost'}" type="button" data-coach="build-rep" data-color="${col}" data-family="${esc(o.family)}">Build repertoire</button>`}</div>
+        </li>`;
+      };
+      // The most-played 8 (plus any weak one further down), the rest behind "Show all".
+      const top = rows.filter((o, i) => i < 8 || weak.some((x) => x.family === o.family && x.color === col));
+      const rest = rows.filter((o) => !top.includes(o));
+      return `<ul class="op-report">${top.map(item).join('')}</ul>${rest.length ? `<details class="more-ops"><summary>Show all ${rows.length} openings</summary><ul class="op-report">${rest.map(item).join('')}</ul></details>` : ''}`;
+    };
+
+    app.innerHTML = `
+    <section class="home coach">
+      <div class="coach-head">
+        ${rep.avatar ? `<img class="coach-avatar" src="${esc(rep.avatar)}" alt="" width="56" height="56">` : ''}
+        <div>
+          <p class="eyebrow">My Coach</p>
+          <h1 class="panel-title">${rep.title ? `<span class="title-badge">${esc(rep.title)}</span> ` : ''}${esc(c.username)}</h1>
+          <p class="meta"><span>${plural(a.games, 'game')} analysed</span><span>${new Date(a.from).toLocaleDateString()} – ${new Date(a.to).toLocaleDateString()}</span><span>Updated ${new Date(rep.at).toLocaleDateString()}</span></p>
+        </div>
+      </div>
+      <div class="row">
+        <button class="btn primary" type="button" data-coach="refresh" ${rep.source === 'pgn' ? 'disabled' : ''}>Refresh with new games</button>
+        <button class="btn ghost" type="button" data-coach="change">Change player</button>
+      </div>
+      <p class="form-msg" id="coach-msg" role="status"></p>
+
+      <dl class="stats rating-tiles">${Object.entries(rep.ratings).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v}${deltas(k)}</dd></div>`).join('')}
+        <div><dt>Score</dt><dd>${pct(a.overall.score)}</dd></div></dl>
+      ${a.trend.length >= 3 ? `<div class="card trend"><p class="label">${esc(a.mainClass || '')} rating</p>${sparkline(a.trend)}</div>` : ''}
+
+      <div class="section-head" id="coach-plan"><h2 class="section-title">This week's plan</h2>
+        <p class="hint">Puzzles at Level ${LEVELS.indexOf(lvl) + 1} · ${lvl.name}, your weakest openings, and your own mistakes. Tick tasks as you go${streak ? ` · <strong>${plural(streak, 'day')} in a row</strong>` : ''}.</p></div>
+      <ol class="plan">${plan.map((tasks, i) => `
+        <li class="plan-day ${i === today ? 'today' : ''} ${tasks.every((_, t) => done[`${i}-${t}`]) ? 'complete' : ''}">
+          <p class="plan-name">${DAY_NAMES[i]}${i === today ? ' · today' : ''}</p>
+          <ul>${tasks.map((t, j) => `<li>
+            <label class="plan-task"><input type="checkbox" data-coach="tick" data-key="${i}-${j}" ${done[`${i}-${j}`] ? 'checked' : ''}>
+            ${t.href ? `<a href="${esc(t.href)}" ${t.href.startsWith('http') ? 'target="_blank" rel="noopener"' : ''}>${esc(t.text)}</a>` : `<span>${esc(t.text)}</span>`}</label></li>`).join('')}</ul>
+        </li>`).join('')}</ol>
+
+      <div class="section-head" id="coach-openings"><h2 class="section-title">Openings</h2>
+        <p class="hint">Your score with each opening family (wins count 1, draws ½), worst highlighted. Build repertoire creates a training repertoire from the Lichess opening library: one move for you in each position, every reply your opponent might try.</p></div>
+      <div class="coach-cols">
+        <div><h3 class="label">As White · ${pct(a.white.score)} (${wdlText(a.white)})</h3>${openingTable('w')}</div>
+        <div><h3 class="label">As Black · ${pct(a.black.score)} (${wdlText(a.black)})</h3>${openingTable('b')}</div>
+      </div>
+
+      <div class="section-head" id="coach-mistakes"><h2 class="section-title">Puzzles from your games</h2>
+        <p class="hint">Stockfish replays your recent games and finds the moves that cost the most. Each becomes a puzzle: find the move you missed. Runs on this device; about 20–40 seconds a game.</p></div>
+      <div class="card coach-scan">
+        <div class="row">
+          <label for="scan-n">Games to check</label>
+          <select id="scan-n" class="scan-n"><option value="5">5 most recent</option><option value="10" selected>10 most recent</option><option value="20">20 most recent</option><option value="losses">10 most recent losses</option></select>
+          <button class="btn primary" type="button" data-coach="scan">Find my mistakes</button>
+        </div>
+        ${c.mistakesSet ? `<p><a class="btn" href="#puzzles-set-${esc(c.mistakesSet)}">Practise my mistakes (${getData().myPuzzles.filter((p) => p.setId === c.mistakesSet).length})</a></p>` : ''}
+        <p class="form-msg" id="scan-msg" role="status"></p>
+      </div>
+
+      <div class="section-head"><h2 class="section-title">Habits</h2>
+        <p class="hint">Patterns across your games, and what to do about them.</p></div>
+      <ul class="findings">${findings.map((f) => `<li class="status tone-${f.tone}"><p class="status-title">${esc(f.title)}</p><p class="status-text">${esc(f.text)}</p></li>`).join('') || '<li class="empty">Not enough games to spot patterns yet.</li>'}</ul>
+
+      <div class="section-head"><h2 class="section-title">Results by time control</h2></div>
+      <dl class="stats">${Object.entries(a.byClass).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${pct(v.score)}</dd><p class="hint">${plural(v.n, 'game')}</p></div>`).join('')}</dl>
+      <p class="hint">Data from chess.com's public API${rep.source === 'pgn' ? ' (here: your uploaded PGN)' : ''}. Saved in this browser only.</p>
+    </section>`;
+  }
+
+  // ------------------------------------------------------------ events
+
+  app.addEventListener('submit', (e) => {
+    if (e.target.id !== 'coach-form') return;
+    e.preventDefault();
+    const username = document.getElementById('coach-user').value.trim();
+    if (username) runAnalysis({ username });
+  });
+
+  app.addEventListener('change', (e) => {
+    if (e.target.id === 'coach-pgn' && e.target.files && e.target.files[0]) {
+      const username = (document.getElementById('coach-user').value || '').trim();
+      const f = e.target.files[0];
+      e.target.value = '';
+      if (!username) { renderStart('Type your username first, so My Coach knows which side was you.'); return; }
+      runAnalysis({ username, file: f });
+    }
+    if (e.target.dataset && e.target.dataset.coach === 'tick') {
+      const c = coach();
+      const done = (c.done[weekStart()] ||= {});
+      if (e.target.checked) done[e.target.dataset.key] = true; else delete done[e.target.dataset.key];
+      persist();
+      renderReport();
+      const plan = document.getElementById('coach-plan');
+      if (plan) plan.scrollIntoView({ block: 'start' });
+    }
+  });
+
+  app.addEventListener('click', async (e) => {
+    const el = e.target.closest('[data-coach]');
+    if (!el || el.disabled || el.dataset.coach === 'tick') return;
+    const c = coach();
+    const act = el.dataset.coach;
+    if (act === 'change') { c.report = null; persist(); renderStart(); return; }
+    if (act === 'refresh') { runAnalysis({ username: c.username }); return; }
+    if (act === 'build-rep') {
+      el.disabled = true;
+      try {
+        const rep = await buildRepertoire(el.dataset.color, el.dataset.family);
+        toast(`Added ${rep.name}: ${plural(R.stats(rep).positions, 'move')} to learn`);
+        renderReport();
+      } catch (err) { toast(err.message); el.disabled = false; }
+      return;
+    }
+    if (act === 'scan') {
+      if (busy) return;
+      const msg = document.getElementById('scan-msg');
+      try {
+        busy = true;
+        el.disabled = true;
+        if (!games) {
+          if (c.report.source === 'pgn') throw new Error('Upload your PGN file again to scan it (games aren\'t kept between visits).');
+          msg.textContent = 'Fetching your games…';
+          ({ games } = await loadChessCom(c.username, (t) => { msg.textContent = t; }));
+        }
+        const choice = document.getElementById('scan-n').value;
+        const pick = choice === 'losses' ? games.filter((g) => g.result === 'L').slice(0, 10) : games.slice(0, Number(choice));
+        const found = await scanMistakes(pick, (t) => { msg.textContent = t; });
+        const data = getData();
+        const setId = `mistakes-${c.username.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+        const have = new Set(data.myPuzzles.filter((p) => p.setId === setId).map((p) => `${p.fen}|${p.line[0]}`));
+        let added = 0;
+        for (const p of found) if (!have.has(`${p.fen}|${p.line[0]}`)) { data.myPuzzles.push(p); added++; }
+        c.mistakesSet = setId;
+        persist();
+        busy = false;
+        renderReport();
+        const m2 = document.getElementById('scan-msg');
+        if (m2) m2.textContent = `Found ${plural(found.length, 'mistake')} in ${plural(pick.length, 'game')}; ${plural(added, 'new puzzle')} added.`;
+        document.getElementById('coach-mistakes')?.scrollIntoView({ block: 'start' });
+      } catch (err) {
+        busy = false;
+        el.disabled = false;
+        msg.textContent = err.message || "The scan couldn't finish.";
+      }
+    }
+  });
+
+  return { render, cleanup: () => { stopEngine(); } };
+}

@@ -31,6 +31,7 @@ export function normalize(d) {
       ? d.myPuzzles.filter((p) => p && typeof p.id === 'string' && typeof p.fen === 'string' && Array.isArray(p.line))
       : [],
     puzzleProgress: d.puzzleProgress && typeof d.puzzleProgress === 'object' ? d.puzzleProgress : {},
+    coach: d.coach && typeof d.coach === 'object' ? d.coach : undefined,
     repertoires,
   };
 }

@@ -33,6 +33,13 @@ you miss come back sooner.
   puzzle is finished, or switch it on any time) and an optional engine check
   when importing puzzle documents that leaves out solutions that aren't the
   best move. Stockfish 17.1 lite runs in the browser (`engine/`, GPL-3.0).
+- **My Coach**: enter a chess.com username (public API, no sign-in) or upload a
+  PGN. Shows ratings and their change since the last check, a rating trend,
+  results by opening (worst highlighted, with Build repertoire from the
+  Lichess library), habits (time losses, time trouble, when games are lost,
+  results after a loss, best time of day, accuracy), Stockfish puzzles made
+  from your own mistakes, and a 7-day plan with tick-boxes and a streak.
+  Refresh re-checks with new games.
 - **Training**: new moves are shown with an arrow first, then quizzed. Due
   moves are drilled inside real lines, with the opponent steering toward the
   branches you need to practise. Wrong moves can be retried, with a hint or
@@ -76,6 +83,7 @@ and pick the branch and the `/ (root)` folder. The site appears at
 | `js/store.js` | Saving, loading and backup validation |
 | `js/library.js`, `data/openings.json` | Named-opening search over the Lichess openings data |
 | `js/tactics.js`, `data/puzzles.json` | Puzzle sets, puzzle player and the puzzle setup board |
+| `js/coach.js` | My Coach: chess.com/PGN loading, analysis, mistakes scan and weekly plan |
 | `js/samples.js` | Example repertoires loaded on first visit |
 | `js/pieces.js` | Piece images |
 | `js/chesslib.js` | Loads [chess.js](https://github.com/jhlywa/chess.js) 1.4.0 from jsDelivr |
