@@ -33,6 +33,7 @@ export function normalize(d) {
     puzzleProgress: d.puzzleProgress && typeof d.puzzleProgress === 'object' ? d.puzzleProgress : {},
     ...(d.coach && typeof d.coach === 'object' ? { coach: d.coach } : {}), // My Coach summary and plan ticks
     ...(d.drills && typeof d.drills === 'object' ? { drills: d.drills } : {}), // drill best scores
+    ...(d.activity && typeof d.activity === 'object' ? { activity: d.activity } : {}), // what was finished each day (two weeks)
     repertoires,
   };
 }

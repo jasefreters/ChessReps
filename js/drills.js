@@ -10,6 +10,7 @@ import { Board } from './board.js';
 import { play } from './sound.js';
 import { analyse, stop as stopEngine, whiteScore } from './engine.js';
 import * as R from './repertoire.js';
+import { logActivity } from './activity.js';
 
 const V = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
 const ROUND = 10; // positions per tap-drill round
@@ -295,7 +296,7 @@ export function createDrills(ctx) {
       const r = record(s.kind);
       r.rounds = (r.rounds || 0) + (s.saved ? 0 : 1);
       const isBest = !s.saved && s.score > (r.best || 0);
-      if (!s.saved) { if (isBest) r.best = s.score; persist(); s.saved = true; s.wasBest = isBest; }
+      if (!s.saved) { if (isBest) r.best = s.score; logActivity(getData(), `drill:${s.kind}`); persist(); s.saved = true; s.wasBest = isBest; }
       summary = `<div class="status tone-${s.score >= 8 ? 'good' : 'done'}"><p class="status-title">Round done: ${s.score} of ${s.items.length} perfect${s.wasBest ? ' · new best' : ''}</p>
         <p class="status-text">${s.score >= 8 ? 'Sharp. Next round starts with a shorter clock if you keep it up.' : 'Look for pieces lined up with a king or queen behind them: that is where these hide in real games.'}</p></div>`;
     }
@@ -399,7 +400,7 @@ export function createDrills(ctx) {
     s.over = { result, text };
     s.awaiting = false;
     const r = record('convert');
-    if (!s.counted) { r.tried = (r.tried || 0) + 1; if (result === 'won') r.won = (r.won || 0) + 1; s.counted = true; persist(); }
+    if (!s.counted) { r.tried = (r.tried || 0) + 1; if (result === 'won') r.won = (r.won || 0) + 1; logActivity(getData(), 'drill:convert'); s.counted = true; persist(); }
     play(result === 'won' ? 'success' : 'wrong');
     renderConvert();
   }
@@ -582,7 +583,7 @@ export function createDrills(ctx) {
     s.awaiting = false;
     const c = s.chess;
     const r = record('spar');
-    if (!s.counted) { r.games = (r.games || 0) + 1; s.counted = true; persist(); }
+    if (!s.counted) { r.games = (r.games || 0) + 1; logActivity(getData(), 'drill:spar'); s.counted = true; persist(); }
     if (c.isCheckmate()) s.over = { tone: c.turn() === s.me ? 'bad' : 'good', text: c.turn() === s.me ? 'Checkmate. Stockfish wins.' : 'Checkmate. You win!' };
     else if (c.isDraw()) s.over = { tone: 'done', text: 'Draw.' };
     else s.over = { tone: 'wait', text: 'Stockfish is judging the position…' };

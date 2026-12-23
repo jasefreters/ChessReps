@@ -8,6 +8,7 @@ import { PIECES } from './pieces.js';
 import { play } from './sound.js';
 import { readDocx, findPuzzles } from './docimport.js';
 import { analyse, stop as stopEngine, whiteScore } from './engine.js';
+import { logActivity } from './activity.js';
 
 let setsPromise = null;
 function loadSets() {
@@ -353,6 +354,7 @@ export function createTactics(ctx) {
     const data = getData();
     const prev = data.puzzleProgress[s.p.id];
     if (!prev || RANK[result] > RANK[prev.result]) data.puzzleProgress[s.p.id] = { result, at: Date.now() };
+    if (result !== 'shown') logActivity(data, `puzzles:${s.setId}`, 'puzzles:any');
     persist();
   }
 

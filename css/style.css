@@ -883,7 +883,7 @@ select { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-r
 .plan-name { font: 700 0.95rem/1.2 var(--font-display); }
 .plan-day ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .plan-task { display: flex; gap: 8px; align-items: flex-start; font-size: 0.88rem; line-height: 1.35; }
-.plan-task input { margin-top: 2px; width: 18px; height: 18px; flex: none; }
+.plan-task input { margin-top: 1px; width: 20px; height: 20px; flex: none; }
 .plan-task a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
 .coach-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; }
 .coach-cols > div { display: grid; gap: 8px; align-content: start; min-width: 0; }
@@ -933,3 +933,13 @@ button.back.linklike { background: none; border: 0; padding: 0; cursor: pointer;
 .start-here { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--accent); color: var(--surface); font-size: 0.75rem; font-weight: 600; vertical-align: middle; }
 .my-openings .row { flex-wrap: wrap; }
 .my-openings li { grid-template-columns: minmax(0, 1fr); }
+
+/* Plan: boxes that tick themselves */
+.tickbox { flex: none; width: 20px; height: 20px; margin-top: 1px; border: 2px solid var(--line); border-radius: 4px; display: grid; place-items: center; font-size: 0.8rem; font-weight: 700; line-height: 1; color: transparent; }
+.tickbox.on { background: var(--good); border-color: var(--good); color: #fff; }
+.tickbox-input { accent-color: var(--good); }
+.plan-task.done a, .plan-task.done > span > span { color: var(--muted); text-decoration-line: line-through; }
+.task-progress { font-size: 0.78rem; color: var(--muted); white-space: nowrap; }
+.start-btn { margin-top: 4px; justify-self: start; }
+.today-done { margin: 4px 0 0; font-weight: 600; color: var(--good); }
+.plan-task .tickbox-input { margin: 1px 0 0; }

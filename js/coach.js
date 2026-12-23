@@ -8,6 +8,8 @@ import * as R from './repertoire.js';
 import { loadOpenings } from './library.js';
 import { buildPreset, mergeInto } from './presets.js';
 import { analyse, stop as stopEngine } from './engine.js';
+import { activityOn } from './activity.js';
+import { dayKey } from './srs.js';
 
 const API = 'https://api.chess.com/pub/player/';
 const DRAWS = new Set(['agreed', 'repetition', 'stalemate', 'insufficient', '50move', 'timevsinsufficient']);
@@ -336,20 +338,20 @@ export function createCoach(ctx) {
     const side = (o) => (o.color === 'w' ? 'White' : 'Black');
     const opTask = (o, spar = false) => {
       const rep = o && repFor(o);
-      if (!o) return { text: 'Openings: review whatever is due', href: '#train-all' };
+      if (!o) return { text: "Openings: review what's due", href: '#train-all', track: { key: 'train:any', n: 5, unit: 'moves' } };
       // Repertoires are built automatically (see Your openings at the top); until then the task points there.
       if (!rep) return { text: `Openings: learn 3 lines of ${o.family} (${side(o)})`, href: '#coach-plan' };
       return spar
-        ? { text: `Openings: spar ${o.family} (${side(o)}) against Stockfish`, href: `#drill-spar-${rep.id}` }
-        : { text: `Openings: learn 3 lines of ${o.family} (${side(o)})`, href: `#train-${rep.id}` };
+        ? { text: `Openings: spar ${o.family} (${side(o)}) against Stockfish`, href: `#drill-spar-${rep.id}`, track: { key: 'drill:spar', n: 1 } }
+        : { text: `Openings: learn 3 lines of ${o.family} (${side(o)})`, href: `#train-${rep.id}`, track: { key: `train:${rep.id}`, n: 10, unit: 'moves' } };
     };
-    const puz = (n) => ({ text: `Puzzles: ${n} at Level ${lvlNum}`, href: `#puzzles-${lvl.id}` });
-    const mist = (n) => (inp.mistakes ? { text: `Your mistakes: ${n} puzzles from your games`, href: `#puzzles-set-${inp.mistakes}` }
+    const puz = (n) => ({ text: `Puzzles: ${n} at Level ${lvlNum}`, href: `#puzzles-${lvl.id}`, track: { key: `puzzles:${lvl.id}`, n } });
+    const mist = (n) => (inp.mistakes ? { text: `Your mistakes: ${n} puzzles from your games`, href: `#puzzles-set-${inp.mistakes}`, track: { key: `puzzles:set-${inp.mistakes}`, n } }
       : inp.manual ? puz(n * 2) : { text: 'Your mistakes: scan your games (below) to make puzzles', href: '#coach-mistakes' });
     const play = () => ({ text: `Play one ${inp.playName} game on chess.com, then find the move that cost the most`, href: 'https://www.chess.com/play/online' });
-    const theme = (id, n) => ({ text: `Theme practice: ${n} ${THEMES[id].short} puzzles (Level ${lvlNum})`, href: `#puzzles-theme-${id}-${lvl.id}` });
-    const drillFor = (id) => (THEMES[id].drill === 'lines' ? { text: 'Drill: Line spotter (one round)', href: '#drill-lines' }
-      : THEMES[id].drill === 'forks' ? { text: 'Drill: Fork finder (one round)', href: '#drill-forks' } : theme(id, 10));
+    const theme = (id, n) => ({ text: `Theme practice: ${n} ${THEMES[id].short} puzzles (Level ${lvlNum})`, href: `#puzzles-theme-${id}-${lvl.id}`, track: { key: `puzzles:theme-${id}-${lvl.id}`, n } });
+    const drillFor = (id) => (THEMES[id].drill === 'lines' ? { text: 'Drill: Line spotter (one round)', href: '#drill-lines', track: { key: 'drill:lines', n: 1, unit: 'round' } }
+      : THEMES[id].drill === 'forks' ? { text: 'Drill: Fork finder (one round)', href: '#drill-forks', track: { key: 'drill:forks', n: 1, unit: 'round' } } : theme(id, 10));
     const [t1, t2 = t1, t3 = t2] = themes;
     const days = [
       [opTask(weak[0]), theme(t1, 10)],
@@ -357,8 +359,8 @@ export function createCoach(ctx) {
       [opTask(weak[1] || weak[0], true), puz(10)],
       [theme(t2, 10), play()],
       [mist(5), opTask(weak[2] || weak[0]), drillFor(t2 === t1 ? t3 : t2)],
-      [play(), inp.convert ? { text: 'Drill: Win it from here (2 positions)', href: '#drill-convert' } : theme(t3, 10)],
-      [{ text: "Openings: review what's due", href: '#train-all' }, { text: 'Rest, or redo a puzzle set you found hard', href: '#tactics' }],
+      [play(), inp.convert ? { text: 'Drill: Win it from here (2 positions)', href: '#drill-convert', track: { key: 'drill:convert', n: 2, unit: 'positions' } } : theme(t3, 10)],
+      [opTask(null), { text: 'Rest, or redo a puzzle set you found hard', href: '#tactics' }],
     ];
     days.focus = inp.focus || null;
     days.openings = weak.slice(0, 3);
@@ -392,22 +394,49 @@ export function createCoach(ctx) {
     const c = coach();
     const today = (new Date().getDay() + 6) % 7;
     const wk = weekStart() + (manual ? ':m' : '');
-    const done = (c.done[wk] ||= {});
+    const ticked = (c.done[wk] ||= {});
+    // Each day's date this week (Monday first), for the activity log.
+    const monday = new Date();
+    monday.setHours(12, 0, 0, 0);
+    monday.setDate(monday.getDate() - today);
+    const dateOf = (i) => { const d = new Date(monday); d.setDate(monday.getDate() + i); return dayKey(d.getTime()); };
+    const count = (i, t) => (t.track ? activityOn(getData(), dateOf(i))[t.track.key] || 0 : 0);
+    const isDone = (i, j) => Boolean(ticked[`${i}-${j}`]) || (plan[i][j].track && count(i, plan[i][j]) >= plan[i][j].track.n);
+    const done = Object.fromEntries(plan.flatMap((tasks, i) => tasks.map((_, j) => [`${i}-${j}`, isDone(i, j)])));
     let streak = 0;
     for (let i = today; i >= 0; i--) { if (plan[i].every((_, t) => done[`${i}-${t}`])) streak++; else if (i !== today) break; }
     const ops = plan.openings || [];
     const pending = ops.some((o) => !repForOpening(o) && !(c.autoBuilt || []).includes(`${o.color}:${o.family}`));
     if (pending) setTimeout(() => ensureRepertoires(ops), 0);
     const order = [...Array(7).keys()].map((k) => (today + k) % 7); // today first, then the rest of the week
+    // Tasks on this site tick themselves when finished (e.g. 10 puzzles solved that day).
+    // Tasks done elsewhere, like a chess.com game, have a box you tick yourself.
+    const taskLink = (t, i, j) => {
+      const d = done[`${i}-${j}`];
+      const n = count(i, t);
+      const box = t.track
+        ? `<span class="tickbox ${d ? 'on' : ''}" role="img" aria-label="${d ? 'Done' : 'Not done yet'}">${d ? '✓' : ''}</span>`
+        : `<input type="checkbox" class="tickbox-input" data-coach="tick" data-wk="${esc(wk)}" data-key="${i}-${j}" ${d ? 'checked' : ''} aria-label="Mark done">`;
+      const link = t.href ? `<a href="${esc(t.href)}" ${t.href.startsWith('http') ? 'target="_blank" rel="noopener"' : ''}>${esc(t.text)}</a>` : `<span>${esc(t.text)}</span>`;
+      const progress = t.track && !d && n ? ` <span class="task-progress">${n}/${t.track.n}</span>` : !t.track && !d ? ' <span class="task-progress">tick when done</span>' : '';
+      return `<div class="plan-task ${d ? 'done' : ''}">${box}<span>${link}${progress}</span></div>`;
+    };
     const dayHtml = (i) => {
       const tasks = plan[i];
       const complete = tasks.every((_, t) => done[`${i}-${t}`]);
+      let button = '';
+      if (i === today) {
+        const next = tasks.findIndex((_, t) => !done[`${i}-${t}`]);
+        const started = tasks.some((_, t) => done[`${i}-${t}`]);
+        button = next < 0
+          ? '<p class="today-done">Today\'s training done ✓</p>'
+          : `<a class="btn primary start-btn" href="${esc(tasks[next].href || '#coach')}" ${String(tasks[next].href).startsWith('http') ? 'target="_blank" rel="noopener"' : ''}>${started ? `Next: ${esc(tasks[next].text.split(':')[0])} →` : 'Start here →'}</a>`;
+      }
       return `
         <li class="plan-day ${i === today ? 'today' : ''} ${i < today ? 'past' : ''} ${complete ? 'complete' : ''}">
-          <p class="plan-name">${DAY_NAMES[i]}${i === today ? ' · today <span class="start-here">Start here</span>' : ''}${complete ? ' ✓' : ''}</p>
-          <ul>${tasks.map((t, j) => `<li>
-            <label class="plan-task"><input type="checkbox" data-coach="tick" data-wk="${esc(wk)}" data-key="${i}-${j}" ${done[`${i}-${j}`] ? 'checked' : ''} aria-label="Done">
-            ${t.href ? `<a href="${esc(t.href)}" ${t.href.startsWith('http') ? 'target="_blank" rel="noopener"' : ''}>${esc(t.text)}</a>` : `<span>${esc(t.text)}</span>`}</label></li>`).join('')}</ul>
+          <p class="plan-name">${DAY_NAMES[i]}${i === today ? ' · today' : ''}${complete ? ' ✓' : ''}</p>
+          <ul>${tasks.map((t, j) => `<li>${taskLink(t, i, j)}</li>`).join('')}</ul>
+          ${button}
         </li>`;
     };
     return `
@@ -424,7 +453,7 @@ export function createCoach(ctx) {
       }).join('')}</ul>` : `<p class="hint">No openings to work on${manual ? ' yet: add some with Change my choices' : ': nothing below 50% with 3 or more games'}.</p>`}
 
       <div class="section-head"><h2 class="section-title">This week</h2>
-        <p class="hint"><strong>How it works:</strong> do today's tasks. Tap a task to open it. Ticking is optional: it just tracks your streak${streak ? ` (<strong>${plural(streak, 'day')} in a row</strong>)` : ''}. Missed a day? Carry on from today. A new week starts on Monday.</p></div>
+        <p class="hint"><strong>How it works:</strong> tap <strong>Start here</strong> on today's card. It opens your next task; come back here for the one after. Boxes tick themselves when you finish a task on this site (10 puzzles solved, a drill round done). Tasks done elsewhere, like a chess.com game, you tick yourself${streak ? ` · <strong>${plural(streak, 'day')} in a row</strong>` : ''}. Missed a day? Just carry on from today. A new week starts on Monday.</p></div>
       ${plan.focus ? `<div class="status tone-ask focus"><p class="status-title">This week's focus</p><p class="status-text">${esc(plan.focus)}. Do it in every game.</p></div>` : ''}
       <ol class="plan">${order.map(dayHtml).join('')}</ol>`;
   }

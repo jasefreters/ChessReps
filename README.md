@@ -48,7 +48,10 @@ you miss come back sooner.
   know what to work on. Two fill-in templates sit by the upload buttons: a
   PGN game template (for typing in club or school games) and a stats
   spreadsheet (CSV) that turns your rating, opening results, weaknesses and
-  habits into a plan.
+  habits into a plan. The plan's openings are set up as repertoires
+  automatically, and its tasks tick themselves when finished on the site
+  (a daily activity log in `js/activity.js`, kept for two weeks); tasks done
+  elsewhere, like a chess.com game, are ticked by hand.
 - **Drills** (Tactics page): Line spotter (tap every pinned piece against a
   shrinking clock), Fork finder (tap every square with a safe fork), Win it
   from here (convert a winning position against Stockfish, from your own

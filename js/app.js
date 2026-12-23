@@ -12,6 +12,7 @@ import { CUSTOM } from './custom.js';
 import { createTactics } from './tactics.js';
 import { createCoach } from './coach.js';
 import { createDrills } from './drills.js';
+import { logActivity } from './activity.js';
 import { play, soundOn, setSound } from './sound.js';
 
 const app = document.getElementById('app');
@@ -785,6 +786,7 @@ function trainMove(m) {
 
   const now = Date.now();
   const key = s.key;
+  logActivity(data, `train:${s.rep.id}`, 'train:any');
   const wasTarget = s.practise ? isDue(s.rep.cards[key], now) : s.targets.has(key);
   let title = 'Correct';
   let tone = 'good';
