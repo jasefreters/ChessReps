@@ -73,6 +73,10 @@ you miss come back sooner.
 - **Backup reminder**: a week after you start practising, or after 50
   puzzles, the Repertoires, Tactics and Coach pages suggest saving a backup
   file, since everything lives in this browser only.
+- **Send to my other device**: opens the phone's share menu (AirDrop,
+  WhatsApp, email, Drive) with the backup attached, as a .txt file because
+  phones won't share .json; computers without a share menu download it.
+  Restore backup reads either.
 - **Drills** (Tactics page): Line spotter (tap every pinned piece against a
   shrinking clock), Fork finder (tap every square with a safe fork), Win it
   from here (convert a winning position against Stockfish, from your own

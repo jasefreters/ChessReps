@@ -264,11 +264,13 @@ function renderHome() {
       <div class="card settings">
         <h2>Settings</h2>
         <h3>Backup</h3>
-        <p class="hint">Your repertoires and progress are saved in this browser only. Download a backup to keep them safe or to move them to another device.</p>
+        <p class="hint">Your repertoires and progress are saved in this browser only. Download a backup to keep them safe, or send it to your other phone or computer.</p>
         <div class="row">
           <button class="btn" type="button" data-act="backup">Download backup</button>
-          <label class="btn ghost file-btn">Restore backup<input type="file" id="restore-file" accept=".json,application/json" hidden></label>
+          <button class="btn" type="button" data-act="send-device">Send to my other device</button>
+          <label class="btn ghost file-btn">Restore backup<input type="file" id="restore-file" accept=".json,.txt,application/json,text/plain" hidden></label>
         </div>
+        <p class="hint">On the other device: open this site, then Restore backup here and choose the file you sent.</p>
         ${ui.pendingRestore ? `
         <div class="confirm" role="alert">
           <p>Replace everything here with the backup (${plural(ui.pendingRestore.repertoires.length, 'repertoire')})? Your current repertoires and progress will be lost.</p>
@@ -989,6 +991,26 @@ const actions = {
     backupAsked();
     document.querySelector('.backup-ask')?.remove();
   },
+  // Send the backup through the phone's share menu (AirDrop, WhatsApp, email, Drive). Sent as a .txt file,
+  // because phones won't share .json files; Restore backup reads either. Computers without a share menu download it.
+  'send-device': async () => {
+    const name = `book-moves-backup-${dayKey(Date.now())}.txt`;
+    const file = new File([JSON.stringify(data)], name, { type: 'text/plain' });
+    const done = (msg) => { backupAsked(); document.querySelector('.backup-ask')?.remove(); toast(msg); };
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: 'Book Moves backup', text: 'My Book Moves backup. On the other device: open Book Moves, then Repertoires, Backup, Restore backup.' });
+        done('Sent. On the other device, open Book Moves and use Restore backup.');
+      } catch (err) {
+        if (err && err.name === 'AbortError') return; // closed the share menu
+        download(name, JSON.stringify(data), 'text/plain');
+        done('Saved the backup file instead. Move it to your other device, then use Restore backup there.');
+      }
+      return;
+    }
+    download(name, JSON.stringify(data), 'text/plain');
+    done('Backup file saved. Email it to yourself or put it on a USB or cloud drive, then use Restore backup on the other device.');
+  },
   'backup-later': () => { backupAsked(); document.querySelector('.backup-ask')?.remove(); },
   restore: () => {
     data = ui.pendingRestore;
@@ -1230,7 +1252,7 @@ function backupCard() {
   return `
     <div class="card backup-ask" role="note">
       <p><strong>${lead}</strong> Your openings, progress and puzzles are saved only in this browser. Clearing it or changing phones would lose them, so keep a backup file.</p>
-      <div class="row"><button class="btn primary" type="button" data-act="backup">Save a backup file</button><button class="btn ghost" type="button" data-act="backup-later">Not now</button></div>
+      <div class="row"><button class="btn primary" type="button" data-act="backup">Save a backup file</button><button class="btn" type="button" data-act="send-device">Send to my other device</button><button class="btn ghost" type="button" data-act="backup-later">Not now</button></div>
     </div>`;
 }
 
