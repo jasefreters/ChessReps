@@ -929,3 +929,7 @@ button.back.linklike { background: none; border: 0; padding: 0; cursor: pointer;
 .upload-options { display: grid; gap: 12px; }
 .upload-option { border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 6px; }
 .upload-option p { margin: 0; }
+.plan-day.past:not(.today) { opacity: 0.6; }
+.start-here { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--accent); color: var(--surface); font-size: 0.75rem; font-weight: 600; vertical-align: middle; }
+.my-openings .row { flex-wrap: wrap; }
+.my-openings li { grid-template-columns: minmax(0, 1fr); }

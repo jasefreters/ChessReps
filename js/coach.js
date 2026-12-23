@@ -277,8 +277,8 @@ export function createCoach(ctx) {
 
   /** Weaknesses you can pick in a manual plan (ids match the puzzle themes). */
   const THEMES = {
-    line: { name: 'Pins, skewers and discovered attacks', short: 'pin, skewer and discovered-attack', drill: 'lines', focus: 'Before every move, check for checks, captures and pieces lined up on a file, rank or diagonal: that is where pins and discoveries hide' },
-    fork: { name: 'Forks and double attacks', short: 'fork and double-attack', drill: 'forks', focus: 'Before every move, look for any square where one piece could attack two of yours (or two of theirs)' },
+    line: { name: 'Pins, skewers and discovered attacks', short: 'pin, skewer and discovery', drill: 'lines', focus: 'Before every move, check for checks, captures and pieces lined up on a file, rank or diagonal: that is where pins and discoveries hide' },
+    fork: { name: 'Forks and double attacks', short: 'fork', drill: 'forks', focus: 'Before every move, look for any square where one piece could attack two of yours (or two of theirs)' },
     hanging: { name: 'Unprotected pieces', short: 'unprotected-piece', focus: 'Before every move, ask "what does this leave undefended?" and check every capture your opponent will have' },
     king: { name: 'King safety', short: 'exposed-king', focus: 'Before you attack, count the defenders around both kings' },
     trapped: { name: 'Trapped pieces', short: 'trapped-piece', focus: 'Before a piece goes deep into enemy ground, check it has a way back' },
@@ -337,18 +337,19 @@ export function createCoach(ctx) {
     const opTask = (o, spar = false) => {
       const rep = o && repFor(o);
       if (!o) return { text: 'Openings: review whatever is due', href: '#train-all' };
-      if (!rep) return { text: `Openings: build a repertoire for ${o.family} as ${side(o)} (see Openings below), then learn 3 lines`, href: '#coach-openings' };
+      // Repertoires are built automatically (see Your openings at the top); until then the task points there.
+      if (!rep) return { text: `Openings: learn 3 lines of ${o.family} (${side(o)})`, href: '#coach-plan' };
       return spar
-        ? { text: `Opening sparring: play ${o.family} (${side(o)}) into a game against Stockfish`, href: `#drill-spar-${rep.id}` }
+        ? { text: `Openings: spar ${o.family} (${side(o)}) against Stockfish`, href: `#drill-spar-${rep.id}` }
         : { text: `Openings: learn 3 lines of ${o.family} (${side(o)})`, href: `#train-${rep.id}` };
     };
-    const puz = (n) => ({ text: `Puzzles: ${n} at Level ${lvlNum} · ${lvl.name}`, href: `#puzzles-${lvl.id}` });
-    const mist = (n) => (inp.mistakes ? { text: `Your mistakes: ${n} puzzles from your own games`, href: `#puzzles-set-${inp.mistakes}` }
-      : inp.manual ? puz(n * 2) : { text: 'Your mistakes: scan your games below to make puzzles from them', href: '#coach-mistakes' });
-    const play = () => ({ text: `Play one ${inp.playName} game on chess.com, then look at its analysis and note the move that cost the most`, href: 'https://www.chess.com/play/online' });
-    const theme = (id, n) => ({ text: `Theme practice: ${n} ${THEMES[id].short} puzzles at Level ${lvlNum}`, href: `#puzzles-theme-${id}-${lvl.id}` });
-    const drillFor = (id) => (THEMES[id].drill === 'lines' ? { text: 'Drill: Line spotter, one round of 10 positions', href: '#drill-lines' }
-      : THEMES[id].drill === 'forks' ? { text: 'Drill: Fork finder, one round of 10 positions', href: '#drill-forks' } : theme(id, 10));
+    const puz = (n) => ({ text: `Puzzles: ${n} at Level ${lvlNum}`, href: `#puzzles-${lvl.id}` });
+    const mist = (n) => (inp.mistakes ? { text: `Your mistakes: ${n} puzzles from your games`, href: `#puzzles-set-${inp.mistakes}` }
+      : inp.manual ? puz(n * 2) : { text: 'Your mistakes: scan your games (below) to make puzzles', href: '#coach-mistakes' });
+    const play = () => ({ text: `Play one ${inp.playName} game on chess.com, then find the move that cost the most`, href: 'https://www.chess.com/play/online' });
+    const theme = (id, n) => ({ text: `Theme practice: ${n} ${THEMES[id].short} puzzles (Level ${lvlNum})`, href: `#puzzles-theme-${id}-${lvl.id}` });
+    const drillFor = (id) => (THEMES[id].drill === 'lines' ? { text: 'Drill: Line spotter (one round)', href: '#drill-lines' }
+      : THEMES[id].drill === 'forks' ? { text: 'Drill: Fork finder (one round)', href: '#drill-forks' } : theme(id, 10));
     const [t1, t2 = t1, t3 = t2] = themes;
     const days = [
       [opTask(weak[0]), theme(t1, 10)],
@@ -356,14 +357,37 @@ export function createCoach(ctx) {
       [opTask(weak[1] || weak[0], true), puz(10)],
       [theme(t2, 10), play()],
       [mist(5), opTask(weak[2] || weak[0]), drillFor(t2 === t1 ? t3 : t2)],
-      [play(), inp.convert ? { text: 'Drill: Win it from here, convert 2 winning positions against Stockfish', href: '#drill-convert' } : theme(t3, 10)],
-      [{ text: 'Openings: review whatever is due', href: '#train-all' }, { text: 'Rest, or replay a puzzle set you found hard', href: '#tactics' }],
+      [play(), inp.convert ? { text: 'Drill: Win it from here (2 positions)', href: '#drill-convert' } : theme(t3, 10)],
+      [{ text: "Openings: review what's due", href: '#train-all' }, { text: 'Rest, or redo a puzzle set you found hard', href: '#tactics' }],
     ];
     days.focus = inp.focus || null;
+    days.openings = weak.slice(0, 3);
     return days;
   }
 
-  /** The plan, the weekly focus and the tick-boxes. Ticks are kept per week, and per plan (chess.com or manual). */
+  const repForOpening = (o) => getData().repertoires.find((r) => r.presetId === `coach:${o.color}:${o.family}`);
+  let autoBuilding = false;
+
+  /**
+   * Build the plan's opening repertoires without being asked (once each: one you delete isn't rebuilt).
+   * Re-renders when done.
+   */
+  async function ensureRepertoires(openings) {
+    const c = coach();
+    const tried = (c.autoBuilt ||= []);
+    const todo = openings.filter((o) => !repForOpening(o) && !tried.includes(`${o.color}:${o.family}`));
+    if (!todo.length || autoBuilding) return;
+    autoBuilding = true;
+    for (const o of todo) {
+      tried.push(`${o.color}:${o.family}`);
+      try { await buildRepertoire(o.color, o.family); } catch { /* shown as not available */ }
+    }
+    persist();
+    autoBuilding = false;
+    if (location.hash.replace('#', '').startsWith('coach')) render();
+  }
+
+  /** Your openings (built automatically) at the top, then the optional day-by-day check-in. */
   function planHtml(plan, manual, lvl) {
     const c = coach();
     const today = (new Date().getDay() + 6) % 7;
@@ -371,17 +395,38 @@ export function createCoach(ctx) {
     const done = (c.done[wk] ||= {});
     let streak = 0;
     for (let i = today; i >= 0; i--) { if (plan[i].every((_, t) => done[`${i}-${t}`])) streak++; else if (i !== today) break; }
-    return `
-      <div class="section-head" id="coach-plan"><h2 class="section-title">This week's plan</h2>
-        <p class="hint">Puzzles at Level ${LEVELS.indexOf(lvl) + 1} · ${lvl.name}, drills, ${manual ? 'the openings you chose' : 'your weakest openings and your own mistakes'}. Tick tasks as you go${streak ? ` · <strong>${plural(streak, 'day')} in a row</strong>` : ''}.</p></div>
-      ${plan.focus ? `<div class="status tone-ask focus"><p class="status-title">This week's focus</p><p class="status-text">${esc(plan.focus)}. Do it in every game.</p></div>` : ''}
-      <ol class="plan">${plan.map((tasks, i) => `
-        <li class="plan-day ${i === today ? 'today' : ''} ${tasks.every((_, t) => done[`${i}-${t}`]) ? 'complete' : ''}">
-          <p class="plan-name">${DAY_NAMES[i]}${i === today ? ' · today' : ''}</p>
+    const ops = plan.openings || [];
+    const pending = ops.some((o) => !repForOpening(o) && !(c.autoBuilt || []).includes(`${o.color}:${o.family}`));
+    if (pending) setTimeout(() => ensureRepertoires(ops), 0);
+    const order = [...Array(7).keys()].map((k) => (today + k) % 7); // today first, then the rest of the week
+    const dayHtml = (i) => {
+      const tasks = plan[i];
+      const complete = tasks.every((_, t) => done[`${i}-${t}`]);
+      return `
+        <li class="plan-day ${i === today ? 'today' : ''} ${i < today ? 'past' : ''} ${complete ? 'complete' : ''}">
+          <p class="plan-name">${DAY_NAMES[i]}${i === today ? ' · today <span class="start-here">Start here</span>' : ''}${complete ? ' ✓' : ''}</p>
           <ul>${tasks.map((t, j) => `<li>
-            <label class="plan-task"><input type="checkbox" data-coach="tick" data-wk="${esc(wk)}" data-key="${i}-${j}" ${done[`${i}-${j}`] ? 'checked' : ''}>
+            <label class="plan-task"><input type="checkbox" data-coach="tick" data-wk="${esc(wk)}" data-key="${i}-${j}" ${done[`${i}-${j}`] ? 'checked' : ''} aria-label="Done">
             ${t.href ? `<a href="${esc(t.href)}" ${t.href.startsWith('http') ? 'target="_blank" rel="noopener"' : ''}>${esc(t.text)}</a>` : `<span>${esc(t.text)}</span>`}</label></li>`).join('')}</ul>
-        </li>`).join('')}</ol>`;
+        </li>`;
+    };
+    return `
+      <div class="section-head" id="coach-plan"><h2 class="section-title">Your openings</h2>
+        <p class="hint">${manual ? 'The openings you chose' : 'Your weakest openings'}, set up as repertoires for you: one move for you in each position, every reply your opponent might try.</p></div>
+      ${ops.length ? `<ul class="op-report my-openings">${ops.map((o) => {
+        const r = repForOpening(o);
+        const side = o.color === 'w' ? 'White' : 'Black';
+        return `<li><div class="op-main"><strong>${esc(o.family)}</strong><span class="hint">As ${side}${r ? ` · ${plural(R.stats(r).positions, 'move')} to learn` : ''}</span></div>
+          <div class="row">${r
+            ? `<a class="btn small primary" href="#train-${r.id}">Learn 3 lines</a><a class="btn small" href="#drill-spar-${r.id}">Spar</a><a class="btn small ghost" href="#lines-${r.id}">Lines</a>`
+            : pending ? '<span class="hint">Setting up…</span>'
+            : `<button class="btn small" type="button" data-coach="build-rep" data-color="${o.color}" data-family="${esc(o.family)}">Set up again</button>`}</div></li>`;
+      }).join('')}</ul>` : `<p class="hint">No openings to work on${manual ? ' yet: add some with Change my choices' : ': nothing below 50% with 3 or more games'}.</p>`}
+
+      <div class="section-head"><h2 class="section-title">This week</h2>
+        <p class="hint"><strong>How it works:</strong> do today's tasks. Tap a task to open it. Ticking is optional: it just tracks your streak${streak ? ` (<strong>${plural(streak, 'day')} in a row</strong>)` : ''}. Missed a day? Carry on from today. A new week starts on Monday.</p></div>
+      ${plan.focus ? `<div class="status tone-ask focus"><p class="status-title">This week's focus</p><p class="status-text">${esc(plan.focus)}. Do it in every game.</p></div>` : ''}
+      <ol class="plan">${order.map(dayHtml).join('')}</ol>`;
   }
 
   // ------------------------------------------------------------ building repertoires for weak openings
@@ -822,7 +867,6 @@ Keep it in plain words and only use figures from my games.`;
     const m = c.manual;
     const inp = manualInputs(m);
     const plan = buildPlan(inp);
-    const repFor = (o) => getData().repertoires.find((r) => r.presetId === `coach:${o.color}:${o.family}`);
     app.innerHTML = `
     <section class="home coach">
       <div class="coach-head"><div>
@@ -836,13 +880,6 @@ Keep it in plain words and only use figures from my games.`;
       </div>
       ${m.note ? `<p class="hint">${esc(m.note)} Change my choices to adjust.</p>` : ''}
       ${planHtml(plan, true, inp.lvl)}
-      <div class="section-head" id="coach-openings"><h2 class="section-title">Openings</h2>
-        <p class="hint">Build repertoire creates a training repertoire from the Lichess opening library: one move for you in each position, every reply your opponent might try.</p></div>
-      ${m.openings.length ? `<ul class="op-report">${m.openings.map((o) => {
-        const r = repFor(o);
-        return `<li><div class="op-main"><strong>${esc(o.family)}</strong><span class="hint">${o.color === 'w' ? 'As White' : 'As Black'}</span></div>
-          <div class="row">${r ? `<a class="btn small" href="#lines-${r.id}">Lines</a><a class="btn small" href="#drill-spar-${r.id}">Spar</a>` : `<button class="btn small primary" type="button" data-coach="build-rep" data-color="${o.color}" data-family="${esc(o.family)}">Build repertoire</button>`}</div></li>`;
-      }).join('')}</ul>` : '<p class="empty">No openings chosen. Add some with Change my choices.</p>'}
       <div class="section-head"><h2 class="section-title">Drills</h2></div>
       <div class="row"><a class="btn" href="#drill-lines">Line spotter</a><a class="btn" href="#drill-forks">Fork finder</a><a class="btn" href="#drill-convert">Win it from here</a><a class="btn" href="#drill-spar">Opening sparring</a></div>
       ${claudeHtml(c.username)}
@@ -981,7 +1018,7 @@ Keep it in plain words and only use figures from my games.`;
 
       ${planHtml(plan, false, lvl)}
 
-      <div class="section-head" id="coach-openings"><h2 class="section-title">Openings</h2>
+      <div class="section-head" id="coach-openings"><h2 class="section-title">All your openings</h2>
         <p class="hint">Your score with each opening family (wins count 1, draws ½), worst highlighted. Build repertoire creates a training repertoire from the Lichess opening library: one move for you in each position, every reply your opponent might try.</p></div>
       <div class="coach-cols">
         <div><h3 class="label">As White · ${pct(a.white.score)} (${wdlText(a.white)})</h3>${openingTable('w')}</div>
