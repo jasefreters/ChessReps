@@ -8,7 +8,7 @@ import * as R from './repertoire.js';
 import { loadOpenings } from './library.js';
 import { buildPreset, mergeInto } from './presets.js';
 import { analyse, stop as stopEngine } from './engine.js';
-import { activityOn } from './activity.js';
+import { activityOn, logActivity } from './activity.js';
 import { dueIds, enrolMistakes } from './review.js';
 import { progressHtml } from './progress.js';
 import { dayKey } from './srs.js';
@@ -297,6 +297,25 @@ export function createCoach(ctx) {
     quick: { name: 'I lose quickly in the opening', focus: 'In the first 15 moves, check that nothing of yours is undefended before each move' },
   };
 
+  /**
+   * Which thinking games suit the week, from the kinds of mistakes in your games (a chess.com scan)
+   * or the weaknesses and habits picked in a manual plan. Returns the two best fits, and whether
+   * a weekly Blindfold boards session is worth it (lots of mistakes).
+   */
+  function thinkingFor(kinds, picked, total) {
+    const n = (re) => Object.entries(kinds).filter(([k]) => re.test(k)).reduce((a, [, v]) => a + v, 0);
+    const has = (...ids) => ids.filter((x) => picked.includes(x)).length * 5;
+    const score = {
+      threat: n(/allowed|left a piece undefended|opponent's check/) + has('hanging', 'king', 'quick'),
+      judge: n(/moved a piece where/) + has('rushing', 'trapped'),
+      plan: n(/stronger plan/) + has('overload', 'guard'),
+      winning: has('convert'),
+    };
+    const games = Object.entries(score).sort((a, b) => b[1] - a[1]).filter(([, v]) => v > 0).map(([k]) => k);
+    for (const k of ['threat', 'judge']) if (!games.includes(k)) games.push(k);
+    return { thinking: games.slice(0, 2), blindfold: total >= 30 || picked.includes('hanging') && picked.includes('rushing') };
+  }
+
   /** What a week is built from, taken from a chess.com report. */
   function reportInputs(report) {
     const c = coach();
@@ -320,6 +339,7 @@ export function createCoach(ctx) {
       lvl: puzzleLevel(report), openings: weakOpenings(report), themes: ['line', 'fork', 'hanging'],
       focus: habit[0], convert: Boolean(ms && ms.winning >= 4 && ms.thrown / ms.winning >= 0.2),
       playName: tc ? tc.name : report.analysis.mainClass || 'rapid', mistakes: c.mistakesSet, manual: false,
+      ...thinkingFor(ms ? ms.kinds : {}, [], ms ? ms.total : 0),
     };
   }
 
@@ -330,6 +350,7 @@ export function createCoach(ctx) {
     return {
       lvl: LEVELS.find((l) => l.id === m.level) || LEVELS[1], openings: m.openings, themes,
       focus, convert: m.habits.includes('convert'), playName: m.playName || 'rapid', mistakes: coach().mistakesSet, manual: true,
+      ...thinkingFor({}, [...themes, ...m.habits], 0),
     };
   }
 
@@ -351,7 +372,17 @@ export function createCoach(ctx) {
     const puz = (n) => ({ text: `Solve ${n} puzzles`, sub: `Level ${lvlNum} · ${lvl.name}`, href: `#puzzles-${lvl.id}`, track: { key: `puzzles:${lvl.id}`, n }, mins: n });
     const mist = (n) => (inp.mistakes ? { text: `Solve ${n} puzzles from your games`, sub: 'your own mistakes', href: `#puzzles-set-${inp.mistakes}`, track: { key: `puzzles:set-${inp.mistakes}`, n }, mins: n }
       : inp.manual ? puz(n * 2) : { text: 'Scan your games for mistakes', sub: 'turns them into puzzles (below)', href: '#coach-mistakes', mins: 2 });
-    const play = () => ({ text: `Play a ${inp.playName} game on chess.com`, sub: 'then check its biggest mistake', href: 'https://www.chess.com/play/online', mins: 25 });
+    const play = () => ({ text: `Play a ${inp.playName} game on chess.com`, sub: 'then analyse it here', href: 'https://www.chess.com/play/online', mins: 25 });
+    const analyseTask = () => ({ text: 'Analyse my last game', sub: 'its worst moments become puzzles', href: '#coach-lastgame', track: { key: 'coach:lastgame', n: 1 }, mins: 2 });
+    const THINK_TASKS = {
+      threat: { text: "What's the threat? 10 positions", sub: 'spot what your opponent wants before you move', n: 10, mins: 6 },
+      judge: { text: 'Good move or blunder? One round', sub: 'check a move before you play it', n: 10, mins: 5 },
+      plan: { text: 'Plan finder: 5 positions', sub: 'choose the plan in quiet positions', n: 5, mins: 6 },
+      winning: { text: "Who's winning? 10 pairs", sub: 'judge a position at a glance', n: 10, mins: 5 },
+      blind: { text: 'Blindfold boards: 5 positions', sub: 'see the board without the pieces', n: 5, mins: 6 },
+    };
+    const think = (id) => ({ ...THINK_TASKS[id], href: `#drill-${id}`, track: { key: `think:${id}`, n: THINK_TASKS[id].n } });
+    const [g1, g2 = 'judge'] = inp.thinking || ['threat', 'judge'];
     const theme = (id, n) => ({ text: `Solve ${n} ${THEMES[id].short} puzzles`, sub: `Level ${lvlNum} · ${THEMES[id].name}`, href: `#puzzles-theme-${id}-${lvl.id}`, track: { key: `puzzles:theme-${id}-${lvl.id}`, n }, mins: n });
     const drillFor = (id) => (THEMES[id].drill === 'lines' ? { text: 'Line spotter: one round', sub: 'spot the pins, against the clock', href: '#drill-lines', track: { key: 'drill:lines', n: 1 }, mins: 4 }
       : THEMES[id].drill === 'forks' ? { text: 'Fork finder: one round', sub: 'spot the forks, against the clock', href: '#drill-forks', track: { key: 'drill:forks', n: 1 }, mins: 4 } : theme(id, 10));
@@ -359,11 +390,11 @@ export function createCoach(ctx) {
     const days = [
       [opTask(weak[0]), theme(t1, 10)],
       [mist(5), drillFor(t1)],
-      [opTask(weak[1] || weak[0], true), puz(10)],
-      [theme(t2, 10), play()],
-      [mist(5), opTask(weak[2] || weak[0]), drillFor(t2 === t1 ? t3 : t2)],
-      [play(), inp.convert ? { text: 'Convert 2 winning positions', sub: 'Win it from here, against Stockfish', href: '#drill-convert', track: { key: 'drill:convert', n: 2 }, mins: 10 } : theme(t3, 10)],
-      [opTask(null), { text: 'Rest day', sub: 'optional: redo a puzzle set you found hard', href: '#tactics', rest: true }],
+      [opTask(weak[1] || weak[0], true), think(g1)],
+      [theme(t2, 10), play(), analyseTask()],
+      [mist(5), opTask(weak[2] || weak[0]), inp.blindfold ? think('blind') : drillFor(t2 === t1 ? t3 : t2)],
+      [play(), analyseTask(), inp.convert ? { text: 'Convert 2 winning positions', sub: 'Win it from here, against Stockfish', href: '#drill-convert', track: { key: 'drill:convert', n: 2 }, mins: 10 } : think(g2)],
+      [opTask(null), { text: 'Rest day', sub: 'optional: one game of Guess the move', href: '#drill-guess', rest: true }],
     ];
     days.focus = inp.focus || null;
     days.openings = weak.slice(0, 3);
@@ -675,6 +706,7 @@ export function createCoach(ctx) {
         q[keep.id] = { due: today, step: 0 };
         ids.push(keep.id);
       }
+      logActivity(data, 'coach:lastgame');
       persist();
       set({ busy: false, msg: '', result: { g, items: top.map((p, i) => ({ ...p, id: ids[i] })) } });
     } catch (err) {

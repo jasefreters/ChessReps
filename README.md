@@ -91,6 +91,11 @@ you miss come back sooner.
   improve), Good move or blunder?, Blindfold boards, Guess the move (60
   strong Lichess games) and Plan finder. Each has levels: up after 3 right in
   a row, down after 2 wrong. Scores in `drills.<game>`.
+  The Coach plan adds two of them each week, picked from the kinds of
+  mistakes in your games (or the weaknesses chosen in a manual plan), plus
+  Blindfold boards when there are lots of mistakes, Analyse my last game
+  after each chess.com game, and Guess the move as the rest-day extra. Each
+  answer is logged as `think:<game>` so those tasks tick themselves.
 - **Backup reminder**: a week after you start practising, or after 50
   puzzles, the Repertoires, Tactics and Coach pages suggest saving a backup
   file, since everything lives in this browser only.

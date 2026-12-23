@@ -88,7 +88,9 @@ export function createThink(ctx) {
     const r = rec(kind);
     r.tried = (r.tried || 0) + 1;
     if (ok) r.right = (r.right || 0) + 1;
-    if (r.tried % 10 === 1) logActivity(getData(), `drill:${kind}`);
+    // Every answer counts towards a Coach task (think:…); the progress calendar counts one drill per 10.
+    if (r.tried % 10 === 1) logActivity(getData(), `drill:${kind}`, `think:${kind}`);
+    else logActivity(getData(), `think:${kind}`);
     let msg = '';
     if (ok) {
       r.run = (r.run || 0) + 1;
