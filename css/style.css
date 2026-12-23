@@ -906,3 +906,6 @@ select { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-r
 .more-ops[open] .op-report { margin-top: 6px; }
 
 #scan-progress { width: 100%; height: 10px; accent-color: var(--accent); }
+.theme-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 8px; }
+.theme-card { display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); text-decoration: none; }
+.theme-card:hover { border-color: var(--accent); }

@@ -39,7 +39,12 @@ you miss come back sooner.
   Lichess library), habits (time losses, time trouble, when games are lost,
   results after a loss, best time of day, accuracy), Stockfish puzzles made
   from your own mistakes, and a 7-day plan with tick-boxes and a streak.
-  Refresh re-checks with new games.
+  Refresh re-checks with new games. It uses the last two months when they
+  hold 40+ games, compares opponents by their rating before each game, and
+  only recommends a time control that you score better at.
+- **Practise by theme**: on the Tactics page, one set per weakness (pins and
+  discoveries, forks and so on), with the theme shown up front. The levels
+  keep themes hidden. My Coach's plan links to these at your level.
 - **Training**: new moves are shown with an arrow first, then quizzed. Due
   moves are drilled inside real lines, with the opponent steering toward the
   branches you need to practise. Wrong moves can be retried, with a hint or

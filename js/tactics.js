@@ -191,6 +191,16 @@ export function createTactics(ctx) {
           <div class="rep-actions"><a class="btn ${pr.solved < ps.length ? 'primary' : ''}" href="#puzzles-${lv.id}">${label}</a></div>
         </li>`;
       }).join('');
+      const all = mixed(sets);
+      list.insertAdjacentHTML('afterend', `
+      <div class="section-head"><h2 class="section-title">Practise by theme</h2>
+        <p class="hint">To work on one pattern. These tell you the theme up front; the levels above keep it hidden, like a real game.</p></div>
+      <ul class="theme-grid">${Object.entries(WEAKNESSES).map(([id, w]) => {
+        const ps = all.filter((p) => p.weakness === id);
+        if (!ps.length) return '';
+        const pr = progressFor(ps.map((p) => p.id));
+        return `<li><a class="theme-card" href="#puzzles-theme-${id}"><strong>${esc(w.name)}</strong><span class="hint">${plural(ps.length, 'puzzle')} · ${pr.solved} solved</span></a></li>`;
+      }).join('')}</ul>`);
       list.insertAdjacentHTML('afterend', `<p class="hint credit">Puzzles from the <a href="https://database.lichess.org/#puzzles" target="_blank" rel="noopener">Lichess puzzle database</a> (public domain).</p>`);
     } catch {
       if (document.getElementById('tac-sets') === list) {
@@ -221,10 +231,21 @@ export function createTactics(ctx) {
         return;
       }
       if (location.hash !== hash) return;
-      const ps = levelPuzzles(sets, setId);
-      puzzles = ps.map((p, i) => fromLichess(p, i, ps.length));
-      const li = LEVELS.findIndex((l) => l.id === setId);
-      name = li >= 0 ? `Level ${li + 1} · ${LEVELS[li].name}` : 'All levels';
+      const theme = /^theme-([a-z]+)(?:-(l\d))?$/.exec(setId);
+      if (theme) {
+        // Theme practice: one weakness, easiest first, optionally kept to one level.
+        const lv = LEVELS.find((l) => l.id === theme[2]);
+        const ps = mixed(sets).filter((p) => p.weakness === theme[1] && (!lv || (p.rating >= lv.lo && p.rating <= lv.hi)));
+        puzzles = ps.map((p, i) => fromLichess(p, i, ps.length));
+        const w = WEAKNESSES[theme[1]];
+        name = `Theme · ${w ? w.name : theme[1]}${lv ? ` · Level ${LEVELS.indexOf(lv) + 1}` : ''}`;
+        blurb = w ? w.text : '';
+      } else {
+        const ps = levelPuzzles(sets, setId);
+        puzzles = ps.map((p, i) => fromLichess(p, i, ps.length));
+        const li = LEVELS.findIndex((l) => l.id === setId);
+        name = li >= 0 ? `Level ${li + 1} · ${LEVELS[li].name}` : 'All levels';
+      }
     }
     if (!puzzles.length) return go('tactics');
 

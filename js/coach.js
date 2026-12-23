@@ -128,6 +128,17 @@ export function createCoach(ctx) {
 
   async function analyseGames(all) {
     const idx = await openingIndex();
+    // chess.com records ratings after each game. Work out the ratings going into it:
+    // yours from your previous game at the same time control, theirs by undoing the same change.
+    const byClassTime = {};
+    for (const g of all.slice().sort((a, b) => a.end - b.end)) {
+      const prev = byClassTime[g.timeClass];
+      if (prev && prev.myRating && g.myRating) {
+        g.myBefore = prev.myRating;
+        g.oppBefore = g.oppRating ? g.oppRating + (g.myRating - prev.myRating) : null;
+      }
+      byClassTime[g.timeClass] = g;
+    }
     const win = recentWindow(all);
     const list = win.list;
     for (const g of all) {
@@ -177,8 +188,20 @@ export function createCoach(ctx) {
       if (byEnd[i - 1].result === 'W') afterWin.push(byEnd[i]);
     }
     const slot = (g) => { const h = new Date(g.end).getHours(); return h < 6 ? 'Night (12–6am)' : h < 12 ? 'Morning' : h < 18 ? 'Afternoon' : 'Evening'; };
+    const classesFirst = {};
+    for (const g of list) (classesFirst[g.timeClass] ||= []).push(g);
+    const mainName = Object.entries(classesFirst).sort((a, b) => b[1].length - a[1].length)[0]?.[0];
+    const mainGames = list.filter((g) => g.timeClass === mainName);
     const slots = {};
-    for (const g of list) (slots[slot(g)] ||= []).push(g);
+    for (const g of mainGames) (slots[slot(g)] ||= []).push(g);
+    const label = (tc) => {
+      const [base, inc] = String(tc).split('+').map(Number);
+      if (!base) return String(tc);
+      const m = base % 60 === 0 ? `${base / 60}` : `${(base / 60).toFixed(1)}`;
+      return inc ? `${m}|${inc}` : `${m} min`;
+    };
+    const controls = {};
+    for (const g of mainGames) (controls[label(g.timeControl)] ||= []).push(g);
     const timeTrouble = losses.filter((g) => {
       const base = Number(String(g.timeControl).split('+')[0]) || 0;
       const mine = (g.clocks || []).filter((_, i) => (i % 2 === 0) === (g.color === 'w'));
@@ -195,8 +218,9 @@ export function createCoach(ctx) {
       const mine = (g.clocks || []).filter((_, i) => (i % 2 === 0) === (g.color === 'w'));
       return base && mine.length ? mine[mine.length - 1] / base : null;
     }).filter((x) => x !== null).sort((a, b) => a - b);
-    const higher = list.filter((g) => g.oppRating && g.myRating && g.oppRating > g.myRating + 50);
-    const similar = list.filter((g) => g.oppRating && g.myRating && Math.abs(g.oppRating - g.myRating) <= 50);
+    const rated = list.filter((g) => g.myBefore && g.oppBefore);
+    const higher = rated.filter((g) => g.oppBefore > g.myBefore + 50);
+    const similar = rated.filter((g) => Math.abs(g.oppBefore - g.myBefore) <= 50);
     return {
       window: win.label, recentWindow: win.recent, allGames: all.length,
       games: list.length,
@@ -215,6 +239,8 @@ export function createCoach(ctx) {
         shortLosses: losses.filter((g) => g.fullMoves <= 15).length,
         lossClockShare: lossClock.length >= 8 ? lossClock[lossClock.length >> 1] : null,
         vsHigher: wdl(higher), vsSimilar: wdl(similar),
+        controls: Object.fromEntries(Object.entries(controls).map(([k, v]) => [k, wdl(v)])),
+        mainScore: wdl(mainGames).score,
       },
     };
   }
@@ -233,6 +259,14 @@ export function createCoach(ctx) {
   function puzzleLevel(report) {
     const rating = report.ratings.Rapid || report.ratings.Blitz || report.ratings.Bullet || report.ratings.Daily || 1000;
     return LEVELS.find((l) => rating <= l.hi) || LEVELS[4];
+  }
+
+  /** A time control (8+ games) that scores clearly better than your average at your main one. */
+  function bestControl(a) {
+    const h = a.habits;
+    if (!h.controls) return null;
+    const best = Object.entries(h.controls).filter(([, v]) => v.n >= 8).sort((x, y) => y[1].score - x[1].score)[0];
+    return best && best[1].score >= h.mainScore + 0.1 ? { name: best[0], ...best[1] } : null;
   }
 
   function weakOpenings(report) {
@@ -257,28 +291,33 @@ export function createCoach(ctx) {
     };
     const puz = (n) => ({ text: `Puzzles: ${n} at Level ${LEVELS.indexOf(lvl) + 1} · ${lvl.name}`, href: `#puzzles-${lvl.id}` });
     const mist = (n) => (mistakes ? { text: `Your mistakes: ${n} puzzles from your own games`, href: `#puzzles-set-${mistakes}` } : { text: 'Your mistakes: scan your games below to make puzzles from them', href: '#coach-mistakes' });
-    const slowBetter = report.ratings.Daily && (report.ratings.Rapid || report.ratings.Blitz) && report.ratings.Daily - (report.ratings.Rapid || report.ratings.Blitz) >= 150;
-    const longGame = slowBetter || report.analysis.mainClass === 'bullet' || report.analysis.mainClass === 'blitz' ? '15|10' : 'rapid';
-    const play = (extra) => ({ text: `Play one ${extra === 'longer' ? '30|0' : longGame} game on chess.com, then look at its analysis and add any blunder to your mistakes`, href: 'https://www.chess.com/play/online' });
+    const tc = bestControl(report.analysis);
+    const play = () => ({ text: `Play one ${tc ? tc.name : report.analysis.mainClass || 'rapid'} game on chess.com, then look at its analysis and add any blunder to your mistakes`, href: 'https://www.chess.com/play/online' });
+    const lvlNum = LEVELS.indexOf(lvl) + 1;
+    const theme = (id, name, n) => ({ text: `Theme practice: ${n} ${name} puzzles at Level ${lvlNum}`, href: `#puzzles-theme-${id}-${lvl.id}` });
     const habit = [];
     if (h.losses && h.timeLosses / h.losses >= 0.2) habit.push('In every game, keep at least a third of your clock by move 20');
     if (h.afterLoss.n >= 5 && h.afterLoss.score < h.afterWin.score - 0.1) habit.push('After a loss, take a 10-minute break before the next game');
     if (h.losses && h.lossPhase.opening / h.losses >= 0.35) habit.push('Before each move in the first 15 moves, check: is anything of mine undefended?');
     const ms = c.mistakeStats;
+    // Line tactics (pins, skewers, discoveries) and forks are the most often missed patterns at club level.
+    let lineFocus = 'Before every move, check for checks, captures and pieces lined up on a file, rank or diagonal: that is where pins and discoveries hide';
     if (ms && ms.total) {
       const top = Object.entries(ms.kinds).sort((x, y) => y[1] - x[1])[0][0];
-      if (/piece/.test(top)) habit.unshift('Before every move, ask "what does this leave undefended?" and check every capture your opponent will have');
-      else if (/winning material/.test(top)) habit.unshift("Before every move, look for your opponent's undefended pieces first");
+      if (/fork/.test(top)) lineFocus = 'Before every move, look for any square where one piece could attack two of yours (or two of theirs)';
+      else if (/piece/.test(top)) lineFocus = 'Before every move, ask "what does this leave undefended?" and check every capture, check and pin your opponent will have';
+      else if (/winning material/.test(top)) lineFocus = "Before every move, look for your opponent's loose pieces and pieces lined up for a pin or fork";
     }
+    habit.unshift(lineFocus);
     const hab = habit.length ? { text: `Habit: ${habit[0]}`, href: null } : null;
     const convert = ms && ms.winning >= 4 && ms.thrown / ms.winning >= 0.2;
     const days = [
-      [opTask(weak[0]), puz(10)],
-      [mist(5), puz(10)],
-      [opTask(weak[1] || weak[0]), puz(5)],
-      [puz(15), play('')],
-      [mist(5), opTask(weak[2] || weak[0])],
-      [play('longer'), convert ? { text: 'Converting: solve 3 puzzles, then use Play on to win the position against Stockfish', href: `#puzzles-${lvl.id}` } : puz(10)],
+      [opTask(weak[0]), theme('line', 'pin, skewer and discovered-attack', 10)],
+      [mist(5), theme('fork', 'fork and double-attack', 10)],
+      [opTask(weak[1] || weak[0]), puz(10)],
+      [theme('line', 'pin, skewer and discovered-attack', 10), play()],
+      [mist(5), opTask(weak[2] || weak[0]), theme('fork', 'fork and double-attack', 5)],
+      [play(), convert ? { text: 'Converting: solve 3 puzzles, then use Play on to win the position against Stockfish', href: `#puzzles-${lvl.id}` } : puz(15)],
       [{ text: 'Openings: review whatever is due', href: '#train-all' }, { text: 'Rest, or replay a puzzle set you found hard', href: '#tactics' }],
     ];
     days.focus = hab ? habit[0] : null;
@@ -314,6 +353,21 @@ export function createCoach(ctx) {
     const best = evBefore && evBefore.pv && evBefore.pv[0] ? mv(fenBefore, evBefore.pv[0]) : null;
     if (evAfter && evAfter.mate > 0) return 'allowed a mating attack';
     if (evBefore && evBefore.mate > 0) return 'missed a mate';
+    const forks = (fen, move) => {
+      // Does the piece that just moved attack two or more valuable enemy pieces (or the king and one more)?
+      if (!move) return false;
+      const b = new Chess(fen);
+      try { b.move(move); } catch { return false; }
+      const enemy = move.color === 'w' ? 'b' : 'w';
+      let hits = 0;
+      for (const row of b.board()) for (const x of row) {
+        if (!x || x.color !== enemy || x.type === 'p') continue;
+        if (b.attackers(x.square, move.color).includes(move.to)) hits++;
+      }
+      return hits >= 2;
+    };
+    if (reply && !reply.captured && forks(fenAfter, reply)) return 'allowed a fork';
+    if (best && forks(fenBefore, best)) return 'missed a fork';
     if (reply && reply.captured && reply.to === played.slice(2, 4)) return 'moved a piece where it could be taken';
     if (reply && reply.captured) return 'left a piece undefended';
     if (best && best.captured && 'nbrq'.includes(best.captured)) return 'missed winning material';
@@ -518,7 +572,9 @@ export function createCoach(ctx) {
       if (diff >= 0.1) findings.push({ tone: 'bad', title: `You score ${pct(h.afterLoss.score)} after a loss, ${pct(h.afterWin.score)} after a win`, text: 'Tilt costs points: after a loss, stop for 10 minutes or switch to puzzles.' });
     }
     const slots = Object.entries(h.slots).filter(([, v]) => v.n >= 5).sort((x, y) => y[1].score - x[1].score);
-    if (slots.length >= 2) findings.push({ tone: 'good', title: `Your best time to play: ${slots[0][0]} (${pct(slots[0][1].score)})`, text: `Your weakest is ${slots[slots.length - 1][0]} (${pct(slots[slots.length - 1][1].score)}). Play rated games when you're at your best.` });
+    if (slots.length >= 2) findings.push({ tone: 'good', title: `Your best time to play ${a.mainClass}: ${slots[0][0]} (${pct(slots[0][1].score)}, ${plural(slots[0][1].n, 'game')})`, text: `Your weakest is ${slots[slots.length - 1][0]} (${pct(slots[slots.length - 1][1].score)}, ${plural(slots[slots.length - 1][1].n, 'game')}). Play rated games when you're at your best.` });
+    const tc = bestControl(a);
+    if (tc) findings.push({ tone: 'good', title: `You score ${pct(tc.score)} at ${tc.name} (${plural(tc.n, 'game')})`, text: `Against ${pct(h.mainScore)} across all your ${a.mainClass} games. ${tc.n < 20 ? 'That is a small sample, so try more games at ' + tc.name + ' and see if it holds.' : 'Play more of your rated games at ' + tc.name + '.'}` });
     if (a.white.n >= 5 && a.black.n >= 5 && Math.abs(a.white.score - a.black.score) >= 0.1) {
       const worse = a.white.score < a.black.score ? 'White' : 'Black';
       findings.push({ tone: 'ask', title: `You score ${pct(Math.min(a.white.score, a.black.score))} with ${worse}`, text: `Compared with ${pct(Math.max(a.white.score, a.black.score))} with the other colour, so your ${worse} openings are the place to start.` });
@@ -533,7 +589,7 @@ export function createCoach(ctx) {
     if (c.mistakeStats && c.mistakeStats.winning >= 4 && c.mistakeStats.thrown / c.mistakeStats.winning >= 0.2) findings.push({ tone: 'bad', title: `You let ${c.mistakeStats.thrown} of ${c.mistakeStats.winning} winning positions slip`, text: 'Games where you were clearly winning (+3 or better) but did not win. When ahead: trade pieces, keep everything defended and stop looking for brilliancies. Practise with Play on after puzzles.' });
     const dailyR = rep.ratings.Daily;
     const liveR = rep.ratings.Rapid || rep.ratings.Blitz;
-    if (dailyR && liveR && dailyR - liveR >= 150) findings.push({ tone: 'good', title: `You play ${dailyR - liveR} points stronger with time to think (Daily ${dailyR} vs ${rep.ratings.Rapid ? 'Rapid' : 'Blitz'} ${liveR})`, text: 'Your chess is better than your live rating. Choose longer games (15|10 or 30|0) and use your clock: in sharp positions, take 30 seconds to check what every move leaves undefended.' });
+    if (dailyR && liveR && dailyR - liveR >= 150) findings.push({ tone: 'good', title: `You play ${dailyR - liveR} points stronger with time to think (Daily ${dailyR} vs ${rep.ratings.Rapid ? 'Rapid' : 'Blitz'} ${liveR})`, text: 'Your chess is better than your live rating, so the gap is in how you use your time, not what you know. In sharp positions, take 30 seconds to check every check, capture and piece lined up on a file, rank or diagonal.' });
     if (h.accuracy !== null) findings.push({ tone: 'ask', title: `Average accuracy ${h.accuracy.toFixed(1)}%`, text: `From the ${plural(h.accuracyGames, 'game')} chess.com analysed. Raising this is mostly about fewer blunders, which the mistakes scan targets.` });
 
     const openingTable = (col) => {
