@@ -11,6 +11,7 @@ import { play } from './sound.js';
 import { analyse, stop as stopEngine, whiteScore } from './engine.js';
 import * as R from './repertoire.js';
 import { logActivity } from './activity.js';
+import { THINK } from './think.js';
 
 const V = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
 const ROUND = 10; // positions per tap-drill round
@@ -177,6 +178,7 @@ export function createDrills(ctx) {
       spar: d.spar && d.spar.games ? `${plural(d.spar.games, 'game')} played` : 'Not tried yet',
       endgames: d.endgames && d.endgames.won ? `${Object.keys(d.endgames.won).length} of ${ENDGAMES.length} won` : 'Not tried yet',
     };
+    for (const k of Object.keys(THINK)) best[k] = d[k] && d[k].tried ? `${d[k].right || 0} of ${d[k].tried} right${k === 'guess' ? '' : ` · level ${d[k].level || 1}`}` : 'Not tried yet';
     app.innerHTML = `
     <section class="home">
       <div class="today"><div class="today-text">
@@ -185,6 +187,11 @@ export function createDrills(ctx) {
         <p class="sub">Spot pins and forks at a glance, finish off winning positions, and play your openings into a real game.</p>
       </div></div>
       <ul class="theme-grid drill-grid">${Object.entries(DRILLS).map(([id, x]) => `
+        <li><a class="theme-card" href="#drill-${id}"><strong>${esc(x.name)}</strong><span>${esc(x.text)}</span><span class="hint">${esc(best[id])}</span></a></li>`).join('')}
+      </ul>
+      <h2 class="section-title tk-title">Thinking games</h2>
+      <p class="hint">Train how you look at a position: threats, who's better, which plan.</p>
+      <ul class="theme-grid drill-grid">${Object.entries(THINK).map(([id, x]) => `
         <li><a class="theme-card" href="#drill-${id}"><strong>${esc(x.name)}</strong><span>${esc(x.text)}</span><span class="hint">${esc(best[id])}</span></a></li>`).join('')}
       </ul>
       <p class="hint">Positions from the Lichess puzzle database (public domain) and, for Win it from here, from your own games once My Coach has scanned them.</p>

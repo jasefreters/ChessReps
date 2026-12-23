@@ -15,6 +15,7 @@ import { PRESETS, buildPreset, mergeInto, trimExisting } from './presets.js';
 import { CUSTOM } from './custom.js';
 import { createTactics } from './tactics.js';
 import { createCoach } from './coach.js';
+import { createThink, THINK } from './think.js';
 import { createDrills } from './drills.js';
 import { logActivity } from './activity.js';
 import { play, soundOn, setSound } from './sound.js';
@@ -214,6 +215,7 @@ function route() {
   tactics.cleanup();
   coachView.cleanup();
   drillsView.cleanup();
+  thinkView.cleanup();
   if (session && session.timer) clearTimeout(session.timer);
   session = null;
   editor = null;
@@ -230,6 +232,7 @@ function route() {
   if (h === 'coach' || h.startsWith('coach-')) coachView.render(h);
   else if (h === 'progress') renderProgress();
   else if (h === 'tactics') tactics.renderIndex();
+  else if (h.startsWith('drill-') && THINK[h.slice(6)]) thinkView.render(h.slice(6));
   else if (h.startsWith('drill')) drillsView.render(h);
   else if (h === 'puzzle-new') tactics.renderEditor();
   else if (h === 'puzzle-paste') tactics.renderPaste();
@@ -1411,6 +1414,7 @@ function backupCard() {
 
 const tactics = createTactics({ app, getData: () => data, persist, toast, esc, plural, go, backupCard });
 const coachView = createCoach({ app, getData: () => data, persist, toast, esc, plural, go, backupCard });
+const thinkView = createThink({ app, getData: () => data, persist, toast, esc });
 const drillsView = createDrills({ app, getData: () => data, persist, esc, plural, go });
 
 const soundBtn = document.getElementById('sound-toggle');

@@ -1,0 +1,649 @@
+// Thinking games: training how you look at a position, not just tactics.
+//   What's the threat?     before your move, play the move your opponent is threatening
+//   Who's winning?         two positions: which one is better for White (or Black)? They get closer as you improve
+//   Good move or blunder?  judge one move, ✓ or ✗
+//   Blindfold boards       look, the pieces vanish, answer questions about the position
+//   Guess the move         play through a strong player's game, guessing their moves
+//   Plan finder            a quiet position and three plans: which does Stockfish back?
+// Positions and games come from the Lichess databases (CC0), rated by Stockfish when data/think.json
+// was made; your own answers in Guess the move and What's the threat? are checked by Stockfish live.
+
+import { Chess } from './chesslib.js';
+import { Board } from './board.js';
+import { analyse, stop as stopEngine } from './engine.js';
+import { logActivity } from './activity.js';
+import { explainPuzzle } from './explain.js';
+
+export const THINK = {
+  threat: { name: "What's the threat?", text: "Before every move, ask what your opponent wants. Play the move they're threatening, then see Stockfish's answer to it." },
+  winning: { name: "Who's winning?", text: 'Two positions: pick the one that is better for the side named. They get closer together as you get them right.' },
+  judge: { name: 'Good move or blunder?', text: "One move, one question: good or blunder? Check a move before you play it, the habit that saves games." },
+  blind: { name: 'Blindfold boards', text: 'Study a position, then the pieces vanish. Answer questions about it from memory. Builds the board vision that stops blunders.' },
+  guess: { name: 'Guess the move', text: "Play through a strong player's game from their side. Match their move or find one just as good." },
+  plan: { name: 'Plan finder', text: 'A quiet position with no tactics. Three plans: pick the one Stockfish backs.' },
+};
+
+const PLAN_NAMES = {
+  improve: 'Improve a piece', centre: 'Strike in the centre', space: 'Gain space on the wing', king: 'Go after the king',
+  storm: 'Push pawns at their king', file: 'Take the open file', trade: 'Trade pieces', castle: 'Get your king safe',
+};
+const V = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+const NAME = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+const colorName = (c) => (c === 'w' ? 'White' : 'Black');
+const other = (c) => (c === 'w' ? 'b' : 'w');
+const uci = (u) => ({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] || undefined });
+const ucis = (m) => m.from + m.to + (m.promotion || '');
+const sc = (r) => (r.mate != null ? (r.mate > 0 ? 3000 - r.mate : -3000 - r.mate) : r.cp || 0);
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const fmt = (v) => (Math.abs(v) >= 2900 ? (v > 0 ? 'winning (mate)' : 'lost (mate)') : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v / 100).toFixed(1)}`);
+const san = (fen, u) => { try { return new Chess(fen).move(uci(u)).san; } catch { return u; } };
+
+/** Max level for each game; you go up after 3 right in a row and down after 2 wrong in a row. */
+const MAX = { threat: 3, winning: 7, judge: 3, blind: 5, guess: 1, plan: 2 };
+const GAPS = [0, 700, 450, 300, 200, 130, 80, 50]; // Who's winning: the smallest gap at each level (centipawns)
+const BLIND = [null, { n: 7, secs: 10 }, { n: 10, secs: 8 }, { n: 14, secs: 7 }, { n: 20, secs: 6 }, { n: 32, secs: 5 }];
+
+let dataPromise = null;
+function loadThink() {
+  if (!dataPromise) {
+    dataPromise = fetch(new URL('../data/think.json', import.meta.url))
+      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+      .then((d) => ({
+        pos: d.pos.map(([fen, best, s, alt, altS, thr, thrS]) => ({ fen, best, s, alt, altS, thr, thrS, turn: fen.split(' ')[1] })),
+        plans: d.plans, games: d.games,
+      }))
+      .catch((err) => { dataPromise = null; throw err; });
+  }
+  return dataPromise;
+}
+
+function materialText(fen) {
+  const c = new Chess(fen);
+  let d = 0;
+  for (const row of c.board()) for (const x of row) if (x) d += (x.color === 'w' ? 1 : -1) * V[x.type];
+  if (!d) return 'Material is level';
+  return `${d > 0 ? 'White' : 'Black'} has ${Math.abs(d)} more point${Math.abs(d) === 1 ? '' : 's'} of material`;
+}
+
+/** The position with the other side to move (a "pass"), for asking what they're threatening. */
+function passFen(fen) {
+  const p = fen.split(' ');
+  p[1] = other(p[1]);
+  p[3] = '-';
+  return p.join(' ');
+}
+
+export function createThink(ctx) {
+  const { app, getData, persist, esc, toast } = ctx;
+  let s = null;
+  let boards = [];
+  let token = 0;
+
+  const rec = (kind) => ((getData().drills ||= {})[kind] ||= {});
+  const level = (kind) => Math.min(MAX[kind], rec(kind).level || 1);
+
+  /** Count an answer, move the level, and log the game once per 10 answers. Returns a level message or ''. */
+  function score(kind, ok) {
+    const r = rec(kind);
+    r.tried = (r.tried || 0) + 1;
+    if (ok) r.right = (r.right || 0) + 1;
+    if (r.tried % 10 === 1) logActivity(getData(), `drill:${kind}`);
+    let msg = '';
+    if (ok) {
+      r.run = (r.run || 0) + 1;
+      r.miss = 0;
+      if (r.run >= 3 && level(kind) < MAX[kind]) { r.level = level(kind) + 1; r.run = 0; msg = `Level ${r.level}: a bit harder now.`; }
+    } else {
+      r.miss = (r.miss || 0) + 1;
+      r.run = 0;
+      if (r.miss >= 2 && level(kind) > 1) { r.level = level(kind) - 1; r.miss = 0; msg = `Back to level ${r.level} for a few.`; }
+    }
+    r.best = Math.max(r.best || 0, r.level || 1);
+    persist();
+    if (msg) setTimeout(() => toast(msg), 300);
+    return msg;
+  }
+
+  function cleanup() {
+    token++;
+    if (s && s.tick) clearInterval(s.tick);
+    if (s && s.timer) clearTimeout(s.timer);
+    s = null;
+    boards = [];
+    stopEngine();
+  }
+
+  function layout(two = false) {
+    app.innerHTML = two
+      ? `<section class="workspace tk-two-wrap">
+          <div class="tk-two">
+            <figure class="tk-fig"><div id="board" class="board-host"></div><figcaption id="cap-0" class="tk-cap"></figcaption></figure>
+            <figure class="tk-fig"><div id="board2" class="board-host"></div><figcaption id="cap-1" class="tk-cap"></figcaption></figure>
+          </div>
+          <aside class="panel" id="tk-panel" aria-live="polite"></aside>
+        </section>`
+      : `<section class="workspace">
+          <div class="board-col"><div id="board" class="board-host"></div></div>
+          <aside class="panel" id="tk-panel" aria-live="polite"></aside>
+        </section>`;
+  }
+
+  function panel(body) {
+    const p = document.getElementById('tk-panel');
+    if (!p || !s) return;
+    const r = rec(s.kind);
+    p.dataset.fen = (s.item && (s.item.fen || (s.item.p && s.item.p.fen) || (s.item.c && s.item.c.fen()))) || '';
+    p.innerHTML = `
+      <a class="back" href="#drills">← Drills</a>
+      <div class="panel-head">
+        <p class="eyebrow">Thinking game</p>
+        <h2 class="panel-title">${esc(THINK[s.kind].name)}</h2>
+        <p class="meta">${MAX[s.kind] > 1 ? `<span>Level ${level(s.kind)} of ${MAX[s.kind]}</span>` : ''}<span>${s.right} of ${s.tried} right this time</span>${r.tried ? `<span>${r.right || 0} of ${r.tried} all time</span>` : ''}</p>
+      </div>
+      ${body}
+      <p class="hint">${esc(THINK[s.kind].text)}</p>`;
+  }
+
+  const status = (tone, title, text = '') => `<div class="status tone-${tone}"><p class="status-title">${title}</p>${text ? `<p class="status-text">${text}</p>` : ''}</div>`;
+  const nextBtn = (label = 'Next →') => `<div class="row dock-actions"><button class="btn primary dock-next" type="button" data-tk="next">${label}</button></div>`;
+
+  async function render(kind) {
+    cleanup();
+    const my = token;
+    if (!THINK[kind]) return false;
+    layout(kind === 'winning');
+    const p = document.getElementById('tk-panel');
+    p.innerHTML = '<p class="loading">Setting up…</p>';
+    let data;
+    try { data = await loadThink(); } catch { p.innerHTML = "<p class=\"empty\">The positions couldn't be loaded. Check your connection and reload.</p>"; return true; }
+    if (my !== token) return true;
+    s = { kind, data, right: 0, tried: 0, seen: new Set() };
+    next();
+    return true;
+  }
+
+  function next() {
+    if (!s) return;
+    if (s.tick) clearInterval(s.tick);
+    if (s.timer) clearTimeout(s.timer);
+    ({ threat: nextThreat, winning: nextWinning, judge: nextJudge, blind: nextBlind, guess: nextGuess, plan: nextPlan })[s.kind]();
+  }
+
+  const fresh = (list) => {
+    const out = list.filter((x) => !s.seen.has(x.fen || x.m));
+    return out.length ? out : list;
+  };
+
+  // ------------------------------------------------------------ What's the threat?
+
+  function nextThreat() {
+    const min = [0, 400, 250, 140][level('threat')];
+    const max = [0, 9999, 600, 320][level('threat')];
+    // A real threat: a check or a capture that wins something, from a roughly level position
+    // (when you're already winning big, "passing" costs you your own attack, not their threat).
+    const concrete = (p) => {
+      if (p.concrete === undefined) {
+        try { const m = new Chess(passFen(p.fen)).move(uci(p.thr)); p.concrete = Boolean(m.captured || /[+#]/.test(m.san)); } catch { p.concrete = false; }
+      }
+      return p.concrete;
+    };
+    const pool = s.data.pos.filter((p) => p.thr && Math.abs(p.s) <= 350 && p.thrS + p.s >= min && p.thrS + p.s <= max && concrete(p));
+    const p = pick(fresh(pool));
+    s.seen.add(p.fen);
+    const pass = new Chess(passFen(p.fen));
+    s.item = { ...p, me: p.turn, pass: pass.fen() };
+    s.answered = false;
+    const b = new Board(document.getElementById('board'), {
+      canMove: (c) => Boolean(s && !s.answered && !s.checking && c === other(s.item.me)),
+      onMove: threatMove,
+    });
+    boards = [b];
+    b.setOrientation(p.turn);
+    b.setGame(pass);
+    threatPanel();
+  }
+
+  function threatPanel(result = null) {
+    const it = s.item;
+    const them = colorName(other(it.me));
+    let body;
+    if (!result) {
+      body = status('ask', `You're ${colorName(it.me)}. It's your move, but first:`, `What is ${them} threatening? Play ${them}'s threat on the board.`)
+        + (s.checking ? '<p class="loading">Stockfish is checking…</p>' : '<div class="row dock-actions"><button class="btn ghost" type="button" data-tk="reveal">Show me</button></div>');
+    } else {
+      const threatSan = san(it.pass, it.thr);
+      // The puzzle explainer speaks to the side that plays the move; here that's your opponent.
+      const why = explainPuzzle({ fen: it.pass, lead: null, line: [it.thr] }).replace(/^The key move is .*$/, '')
+        .replace(/\byou win\b/g, 'they win').replace(/\byour opponent has\b/g, 'you have').replace(/\byour opponent\b/g, 'you');
+      const answer = `${them} threatens <strong>${esc(threatSan)}</strong>. ${esc(why)}`;
+      const defend = `Your best reply, says Stockfish: <strong>${esc(san(it.fen, it.best))}</strong> (${fmt(it.s)} for you).`;
+      body = status(result.ok ? 'good' : 'bad', result.ok ? (result.exact ? 'Yes, that is the threat' : 'Yes, that works too') : result.shown ? 'Here it is' : 'Not quite',
+        `${result.ok && !result.exact ? `${esc(result.san)} is a real threat as well. ` : ''}${result.ok ? '' : result.san ? `${esc(result.san)} doesn't threaten much. ` : ''}${answer}<br>${defend}`) + nextBtn();
+    }
+    panel(body);
+  }
+
+  async function threatMove(m) {
+    if (!s || s.answered || s.checking) return false;
+    const it = s.item;
+    const c = new Chess(it.pass);
+    let mv;
+    try { mv = c.move(m); } catch { return false; }
+    boards[0].setGame(c, { from: mv.from, to: mv.to });
+    const u = ucis(mv);
+    let ok = u === it.thr;
+    const exact = ok;
+    if (!ok) {
+      s.checking = true;
+      threatPanel();
+      const my = token;
+      const r = await analyse(it.pass, { depth: 11, movetime: 500, searchmoves: [u] });
+      if (my !== token || !s) return true;
+      s.checking = false;
+      const v = sc(r);
+      ok = v >= it.thrS - 60 && v + it.s >= 120;
+    }
+    finishThreat({ ok, exact, san: mv.san });
+    return true;
+  }
+
+  function finishThreat(result) {
+    const it = s.item;
+    s.answered = true;
+    s.tried++;
+    if (result.ok) s.right++;
+    score('threat', result.ok);
+    const b = boards[0];
+    b.setGame(new Chess(it.fen));
+    b.setArrows([{ ...uci(it.thr), kind: 'answer' }, { ...uci(it.best), kind: 'main' }]);
+    threatPanel(result);
+  }
+
+  // ------------------------------------------------------------ Who's winning?
+
+  function nextWinning() {
+    const L = level('winning');
+    const lo = GAPS[L];
+    const hi = L === 1 ? 2400 : GAPS[L - 1] + 40;
+    const pool = s.data.pos.filter((p) => Math.abs(p.s) <= (L <= 2 ? 1400 : 900));
+    const ws = (p) => (p.turn === 'w' ? p.s : -p.s);
+    let a; let b;
+    for (let tries = 0; tries < 400; tries++) {
+      a = pick(pool);
+      b = pick(pool);
+      const gap = Math.abs(ws(a) - ws(b));
+      if (a !== b && gap >= lo && gap <= hi && !s.seen.has(a.fen) && !s.seen.has(b.fen)) break;
+    }
+    s.seen.add(a.fen);
+    s.seen.add(b.fen);
+    const side = Math.random() < 0.5 ? 'w' : 'b';
+    const val = (p) => (side === 'w' ? ws(p) : -ws(p));
+    s.item = { pair: [a, b], side, vals: [val(a), val(b)], correct: val(a) > val(b) ? 0 : 1 };
+    s.answered = false;
+    boards = [new Board(document.getElementById('board')), new Board(document.getElementById('board2'))];
+    s.item.pair.forEach((p, i) => { boards[i].setOrientation('w'); boards[i].setGame(new Chess(p.fen)); });
+    winningPanel();
+  }
+
+  function winningPanel(choice = null) {
+    const it = s.item;
+    const caps = [0, 1].map((i) => document.getElementById(`cap-${i}`));
+    caps.forEach((cap, i) => {
+      const p = it.pair[i];
+      cap.innerHTML = choice === null
+        ? `<span>${i ? 'Right' : 'Left'} · ${colorName(p.turn)} to move</span><button class="btn ${i ? '' : ''}" type="button" data-tk="win-pick" data-i="${i}">This one</button>`
+        : `<span><strong>${fmt(it.vals[i])}</strong> for ${colorName(it.side)}${i === it.correct ? ' ✓' : ''}</span><span class="hint">${esc(materialText(p.fen))} · ${colorName(p.turn)} to move</span>`;
+      cap.classList.toggle('right', choice !== null && i === it.correct);
+    });
+    let body;
+    if (choice === null) {
+      body = status('ask', `Which position is better for ${colorName(it.side)}?`, `Count the material, then look at king safety, active pieces and who is to move. Level ${level('winning')}: the two are at least ${(GAPS[level('winning')] / 100).toFixed(1)} pawns apart.`);
+    } else {
+      const ok = choice === it.correct;
+      const gap = Math.abs(it.vals[0] - it.vals[1]);
+      body = status(ok ? 'good' : 'bad', ok ? 'Right' : 'Not this time',
+        `Stockfish rates the ${it.correct ? 'right' : 'left'} position better for ${colorName(it.side)}, by ${(gap / 100).toFixed(1)} pawns. ${it.pair.some((p) => p.turn !== it.side) ? 'Remember who is to move: a capture waiting to happen counts.' : ''}`) + nextBtn();
+    }
+    panel(body);
+  }
+
+  // ------------------------------------------------------------ Good move or blunder?
+
+  function nextJudge() {
+    const T = [0, 600, 350, 200][level('judge')];
+    const blunder = Math.random() < 0.5;
+    const ok = (p) => p.alt && Math.abs(p.s) < 1500 && p.s > -300;
+    let item;
+    if (blunder) {
+      const p = pick(fresh(s.data.pos.filter((x) => ok(x) && x.s - x.altS >= T && x.s - x.altS < T * 2.5 + 400)));
+      item = { p, move: p.alt, after: p.altS, good: false };
+    } else {
+      const pool = s.data.pos.filter((x) => ok(x));
+      const p = pick(fresh(pool));
+      const altOk = p.s - p.altS <= 40 && p.s - p.altS >= -400;
+      item = altOk && Math.random() < 0.5 ? { p, move: p.alt, after: p.altS, good: true } : { p, move: p.best, after: p.s, good: true };
+    }
+    s.seen.add(item.p.fen);
+    s.item = item;
+    s.answered = false;
+    if (!s.start || s.tried % 10 === 0) { s.start = Date.now(); s.roundRight = 0; }
+    const b = new Board(document.getElementById('board'));
+    boards = [b];
+    b.setOrientation(item.p.turn);
+    b.setGame(new Chess(item.p.fen));
+    b.setArrows([{ ...uci(item.move), kind: 'learn' }]);
+    judgePanel();
+    s.tick = setInterval(() => { const t = document.getElementById('tk-clock'); if (t) t.textContent = clock(Date.now() - s.start); }, 1000);
+  }
+
+  const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`;
+
+  function judgePanel(choice = null) {
+    const it = s.item;
+    const mover = colorName(it.p.turn);
+    const mv = san(it.p.fen, it.move);
+    const inRound = (s.tried % 10) || (choice === null ? 0 : 10);
+    let body;
+    if (choice === null) {
+      body = status('ask', `${mover} plays ${esc(mv)}`, 'Good move or blunder?')
+        + `<div class="row dock-actions tk-judge"><button class="btn good-btn" type="button" data-tk="judge" data-v="good">✓ Good move</button><button class="btn bad-btn" type="button" data-tk="judge" data-v="bad">✗ Blunder</button></div>`;
+    } else {
+      const ok = (choice === 'good') === it.good;
+      const best = san(it.p.fen, it.p.best);
+      const text = it.good
+        ? `${esc(mv)} keeps ${fmt(it.after)} for ${mover}${it.move === it.p.best ? ", and it's Stockfish's top choice" : `. Stockfish's top choice was ${esc(best)} (${fmt(it.p.s)})`}.`
+        : `${esc(mv)} drops ${mover} from ${fmt(it.p.s)} to ${fmt(it.after)}. Better was ${esc(best)}.`;
+      body = status(ok ? 'good' : 'bad', `${ok ? 'Right' : 'Not quite'}: ${it.good ? 'a good move' : 'a blunder'}`, text)
+        + (inRound === 10 ? status('done', `Round done: ${s.roundRight} of 10 in ${clock(Date.now() - s.start)}`, s.roundRight >= 8 ? 'Sharp eyes.' : 'Before each move in your games, ask: what does this leave undefended?') + nextBtn('Another round') : nextBtn());
+    }
+    panel(`<p class="tk-clock">Question ${choice === null ? (s.tried % 10) + 1 : inRound} of 10 · <span id="tk-clock">${clock(Date.now() - (s.start || Date.now()))}</span></p>${body}`);
+  }
+
+  // ------------------------------------------------------------ Blindfold boards
+
+  function nextBlind() {
+    const L = BLIND[level('blind')];
+    const count = (fen) => fen.split(' ')[0].replace(/[^a-zA-Z]/g, '').length;
+    const lower = level('blind') > 1 ? BLIND[level('blind') - 1].n - 2 : 3;
+    const pool = s.data.pos.filter((p) => count(p.fen) <= L.n && count(p.fen) >= Math.min(lower, L.n - 2));
+    const p = pick(fresh(pool.length ? pool : s.data.pos));
+    s.seen.add(p.fen);
+    s.item = { fen: p.fen, qs: blindQuestions(p.fen), q: 0, right: 0, phase: 'look', left: L.secs };
+    const b = new Board(document.getElementById('board'));
+    boards = [b];
+    b.setOrientation('w');
+    b.setGame(new Chess(p.fen));
+    blindPanel();
+    s.tick = setInterval(() => {
+      if (!s || s.item.phase !== 'look') return;
+      s.item.left--;
+      if (s.item.left <= 0) hideBlind();
+      else { const t = document.getElementById('tk-look'); if (t) t.textContent = `${s.item.left}s`; const bar = document.getElementById('tk-look-bar'); if (bar) bar.style.width = `${(s.item.left / L.secs) * 100}%`; }
+    }, 1000);
+  }
+
+  function blindQuestions(fen) {
+    const c = new Chess(fen);
+    const pieces = [];
+    for (const row of c.board()) for (const x of row) if (x) pieces.push(x);
+    const label = (x) => `${colorName(x.color).toLowerCase()} ${NAME[x.type]}`;
+    const Label = (x) => `${colorName(x.color)} ${NAME[x.type]}`;
+    const qs = [];
+    // 1. What's on a square?
+    const sqs = [];
+    for (const f of 'abcdefgh') for (const r of '12345678') sqs.push(f + r);
+    const target = Math.random() < 0.75 ? pick(pieces).square : pick(sqs.filter((q) => !c.get(q)));
+    const here = c.get(target);
+    const truth = here ? Label(here) : 'Empty';
+    const names = shuffle(['White pawn', 'White knight', 'White bishop', 'White rook', 'White queen', 'White king', 'Black pawn', 'Black knight', 'Black bishop', 'Black rook', 'Black queen', 'Black king', 'Empty'].filter((n) => n !== truth));
+    const near = pieces.map(Label).filter((n) => n !== truth);
+    const opts = [...new Set([...shuffle(near), ...names])].slice(0, 3);
+    qs.push({ text: `What's on ${target}?`, opts: shuffle([truth, ...opts]), answer: truth, square: target });
+    // 2. Is a piece defended?
+    const notKings = pieces.filter((x) => x.type !== 'k');
+    if (notKings.length) {
+      const x = pick(notKings);
+      const yes = c.attackers(x.square, x.color).length > 0;
+      qs.push({ text: `Is the ${label(x)} on ${x.square} defended?`, opts: ['Yes', 'No'], answer: yes ? 'Yes' : 'No', square: x.square });
+    }
+    // 3. Can a piece take anything?
+    const movers = pieces.filter((x) => x.type !== 'p' && x.type !== 'k');
+    if (movers.length) {
+      const x = pick(movers);
+      const can = pieces.some((y) => y.color !== x.color && y.type !== 'k' && c.attackers(y.square, x.color).includes(x.square));
+      qs.push({ text: `Can the ${label(x)} on ${x.square} take anything?`, opts: ['Yes', 'No'], answer: can ? 'Yes' : 'No', square: x.square });
+    }
+    return qs;
+  }
+
+  function hideBlind() {
+    const it = s.item;
+    it.phase = 'ask';
+    clearInterval(s.tick);
+    boards[0].setPieces({});
+    blindPanel();
+  }
+
+  function blindPanel(last = null) {
+    const it = s.item;
+    const L = BLIND[level('blind')];
+    let body;
+    if (it.phase === 'look') {
+      body = status('ask', 'Study the position', `The pieces vanish in <span id="tk-look">${it.left}s</span>. Then answer ${it.qs.length} questions from memory.`)
+        + `<div class="bar drill-clock" aria-hidden="true"><span id="tk-look-bar" style="width:100%"></span></div>`
+        + '<div class="row dock-actions"><button class="btn" type="button" data-tk="blind-hide">I\'m ready</button></div>';
+    } else if (it.phase === 'ask') {
+      const q = it.qs[it.q];
+      body = (last ? status(last.ok ? 'good' : 'bad', last.ok ? 'Right' : `No: ${esc(last.answer)}`) : '')
+        + status('ask', `Question ${it.q + 1} of ${it.qs.length}`, esc(q.text))
+        + `<div class="tk-opts">${q.opts.map((o) => `<button class="btn" type="button" data-tk="blind-ans" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
+    } else {
+      body = (last ? status(last.ok ? 'good' : 'bad', last.ok ? 'Right' : `No: ${esc(last.answer)}`) : '')
+        + status(it.right === it.qs.length ? 'good' : 'done', `${it.right} of ${it.qs.length} from memory`, it.right === it.qs.length ? 'A clear picture of the board.' : 'Here are the pieces again. Green: right. Red: missed.') + nextBtn();
+    }
+    panel(`<p class="tk-clock">${L.n >= 32 ? 'Full board' : `Up to ${L.n} pieces`} · ${L.secs} seconds to look</p>${body}`);
+  }
+
+  function blindAnswer(v) {
+    const it = s.item;
+    const q = it.qs[it.q];
+    const ok = v === q.answer;
+    if (ok) it.right++;
+    q.ok = ok;
+    it.q++;
+    if (it.q >= it.qs.length) {
+      it.phase = 'done';
+      const all = it.right === it.qs.length;
+      s.tried++;
+      if (all) s.right++;
+      score('blind', all);
+      boards[0].setGame(new Chess(it.fen));
+      for (const x of it.qs) boards[0].mark(x.square, x.ok ? 'good' : 'bad');
+    }
+    blindPanel({ ok, answer: q.answer });
+  }
+
+  // ------------------------------------------------------------ Guess the move
+
+  function nextGuess() {
+    const g = pick(fresh(s.data.games));
+    s.seen.add(g.m);
+    const me = g.r === '1-0' ? 'w' : 'b';
+    const moves = g.m.split(' ');
+    const c = new Chess();
+    const startPly = me === 'w' ? 16 : 17;
+    let last = null;
+    for (let i = 0; i < startPly && i < moves.length; i++) { const mv = c.move(moves[i]); last = { from: mv.from, to: mv.to }; }
+    s.item = { g, me, moves, ply: startPly, c, points: 0, guesses: 0, last: null, busy: false };
+    s.answered = false;
+    const b = new Board(document.getElementById('board'), {
+      canMove: (col) => Boolean(s && s.item && !s.item.busy && !s.item.done && col === s.item.me && s.item.c.turn() === s.item.me),
+      onMove: guessMove,
+    });
+    boards = [b];
+    b.setOrientation(me);
+    b.setGame(c, last);
+    guessPanel();
+  }
+
+  const GUESSES = 10;
+
+  function guessPanel() {
+    const it = s.item;
+    const g = it.g;
+    const head = `<p class="tk-clock">${colorName('w')} ${g.we} v ${colorName('b')} ${g.be} · Lichess ${g.tc} game · you're ${colorName(it.me)}, the side that won</p>
+      <p class="tk-score"><strong>${it.points}</strong> of ${it.guesses * 3} points · move ${Math.min(it.guesses + 1, GUESSES)} of ${GUESSES}</p>`;
+    let body = '';
+    if (it.last) {
+      const l = it.last;
+      body += status(l.pts >= 2 ? 'good' : l.pts === 1 ? 'done' : 'bad', l.title, l.text);
+    }
+    if (it.done) {
+      const r = rec('guess');
+      body += status('done', `Game done: ${it.points} of ${it.guesses * 3} points`, `${r.bestScore === it.points && it.points ? 'Your best yet. ' : ''}3 points for the player's move, 2 for one just as good, 1 for a decent one.`) + nextBtn('Another game');
+    } else if (it.busy) {
+      body += '<p class="loading">Stockfish is comparing the moves…</p>';
+    } else {
+      body += status('ask', 'Your move', `What would you play here as ${colorName(it.me)}?`);
+    }
+    panel(head + body);
+  }
+
+  async function guessMove(m) {
+    const it = s && s.item;
+    if (!it || it.busy || it.done) return false;
+    const fen = it.c.fen();
+    const test = new Chess(fen);
+    let mv;
+    try { mv = test.move(m); } catch { return false; }
+    const master = new Chess(fen).move(it.moves[it.ply]);
+    const mu = ucis(master);
+    const yu = ucis(mv);
+    it.busy = true;
+    boards[0].setGame(test, { from: mv.from, to: mv.to });
+    let pts = 3;
+    let title = `${master.san}: the player's move`;
+    let text = 'Exactly what they played.';
+    if (yu !== mu) {
+      guessPanel();
+      const my = token;
+      const [a, b] = [await analyse(fen, { depth: 12, movetime: 500, searchmoves: [yu] }), await analyse(fen, { depth: 12, movetime: 500, searchmoves: [mu] })];
+      if (my !== token || !s) return true;
+      const diff = sc(b) - sc(a);
+      pts = diff <= 30 ? 2 : diff <= 100 ? 1 : 0;
+      title = pts === 2 ? `${mv.san}: just as good` : pts === 1 ? `${mv.san}: decent` : `${mv.san}: Stockfish prefers theirs`;
+      text = `They played ${master.san} (${fmt(sc(b))}). Yours: ${fmt(sc(a))}.`;
+    }
+    it.points += pts;
+    it.guesses++;
+    it.last = { pts, title: esc(title), text: esc(text) };
+    s.tried++;
+    if (pts >= 2) s.right++;
+    score('guess', pts >= 2);
+    // Play the real move, then their reply.
+    it.c.move(master.san);
+    it.ply++;
+    boards[0].setGame(it.c, { from: master.from, to: master.to });
+    boards[0].setArrows(yu !== mu ? [{ ...uci(yu), kind: 'alt' }] : []);
+    const finish = () => {
+      it.done = true;
+      it.busy = false;
+      const r = rec('guess');
+      if (it.points > (r.bestScore || 0)) { r.bestScore = it.points; persist(); }
+      guessPanel();
+    };
+    if (it.guesses >= GUESSES || it.ply + 1 >= it.moves.length) { finish(); return true; }
+    guessPanel();
+    const my = token;
+    s.timer = setTimeout(() => {
+      if (my !== token || !s) return;
+      const reply = it.c.move(it.moves[it.ply]);
+      it.ply++;
+      boards[0].setArrows([]);
+      boards[0].setGame(it.c, { from: reply.from, to: reply.to });
+      it.busy = false;
+      if (it.ply >= it.moves.length) finish();
+      else guessPanel();
+    }, 900);
+    return true;
+  }
+
+  // ------------------------------------------------------------ Plan finder
+
+  function nextPlan() {
+    const L = level('plan');
+    const pool = s.data.plans.filter((p) => L > 1 || p.opts.slice(1).every((o) => p.opts[0][2] - o[2] >= 200));
+    const p = pick(fresh(pool.length ? pool : s.data.plans));
+    s.seen.add(p.fen);
+    s.item = { ...p, order: shuffle([0, 1, 2]), turn: p.fen.split(' ')[1] };
+    s.answered = false;
+    const b = new Board(document.getElementById('board'));
+    boards = [b];
+    b.setOrientation(s.item.turn);
+    b.setGame(new Chess(p.fen));
+    planPanel();
+  }
+
+  function planPanel(choice = null) {
+    const it = s.item;
+    const best = it.opts[0];
+    const opt = (i) => {
+      const [u, cat, v] = it.opts[i];
+      const extra = choice === null ? '' : `<span class="tk-plan-val">${i === 0 ? `Stockfish's choice · ${fmt(v)}` : `${fmt(v)} (${((best[2] - v) / 100).toFixed(1)} worse)`}</span>`;
+      return `<button class="tk-plan ${choice !== null && i === 0 ? 'right' : ''} ${choice === i && i !== 0 ? 'wrong' : ''}" type="button" data-tk="plan" data-i="${i}" ${choice !== null ? 'disabled' : ''}>
+        <strong>${esc(PLAN_NAMES[cat] || cat)}</strong><span>with ${esc(san(it.fen, u))}</span>${extra}</button>`;
+    };
+    let body = status(choice === null ? 'ask' : choice === 0 ? 'good' : 'bad',
+      choice === null ? `${colorName(it.turn)} to move. Which plan?` : choice === 0 ? 'Right: that\'s the plan Stockfish backs' : 'Stockfish backs another plan',
+      choice === null ? 'No tactics here. Look at your worst-placed piece, the pawn breaks and the kings, then choose.' : '');
+    body += `<div class="tk-plans">${it.order.map(opt).join('')}</div>`;
+    if (choice !== null) body += nextBtn();
+    panel(body);
+  }
+
+  // ------------------------------------------------------------ clicks
+
+  app.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-tk]');
+    if (!el || !s || el.disabled) return;
+    const act = el.dataset.tk;
+    if (act === 'next') return next();
+    if (act === 'reveal' && s.kind === 'threat' && !s.answered && !s.checking) return finishThreat({ ok: false, shown: true });
+    if (act === 'win-pick' && s.kind === 'winning' && !s.answered) {
+      const i = Number(el.dataset.i);
+      s.answered = true;
+      s.tried++;
+      const ok = i === s.item.correct;
+      if (ok) s.right++;
+      score('winning', ok);
+      return winningPanel(i);
+    }
+    if (act === 'judge' && s.kind === 'judge' && !s.answered) {
+      s.answered = true;
+      const v = el.dataset.v;
+      const ok = (v === 'good') === s.item.good;
+      s.tried++;
+      if (ok) { s.right++; s.roundRight++; }
+      score('judge', ok);
+      if (!ok || !s.item.good) boards[0].setArrows([{ ...uci(s.item.move), kind: s.item.good ? 'learn' : 'answer' }, ...(s.item.good ? [] : [{ ...uci(s.item.p.best), kind: 'main' }])]);
+      if (s.tried % 10 === 0) clearInterval(s.tick);
+      return judgePanel(v);
+    }
+    if (act === 'blind-hide' && s.kind === 'blind' && s.item.phase === 'look') return hideBlind();
+    if (act === 'blind-ans' && s.kind === 'blind' && s.item.phase === 'ask') return blindAnswer(el.dataset.v);
+    if (act === 'plan' && s.kind === 'plan' && !s.answered) {
+      const i = Number(el.dataset.i);
+      s.answered = true;
+      s.tried++;
+      if (i === 0) s.right++;
+      score('plan', i === 0);
+      const it = s.item;
+      boards[0].setArrows([{ ...uci(it.opts[0][0]), kind: 'main' }, ...(i ? [{ ...uci(it.opts[i][0]), kind: 'answer' }] : [])]);
+      return planPanel(i);
+    }
+    return undefined;
+  });
+
+  return { render, cleanup, handles: (kind) => Boolean(THINK[kind]) };
+}

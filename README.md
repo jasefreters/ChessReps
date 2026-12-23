@@ -76,6 +76,21 @@ you miss come back sooner.
   day, weakest spot and one goal for next week, with a Share my week button.
 - **Weakness map** (Your progress): each weakness as a tile, red, amber or
   green by first-try rate; tap one to practise it.
+- **Analyse my last game** (My Coach): fetches your latest chess.com game,
+  Stockfish checks it, and your three worst moments become puzzles due in
+  your review today. The username is kept on that device only
+  (`book-moves:device:chesscom-user`, not in backups).
+- **At a glance** (each repertoire's Lines page): the whole move tree, your
+  moves coloured known, learning or not learned yet.
+- **5-minute session** (`#quick`, from My Coach and Tactics): missed puzzles
+  first, then opening moves due, then your weakest kind of puzzle, then
+  What's the threat?, with a countdown bar. When time's up you finish the
+  one you're on.
+- **Thinking games** (Drills, `js/think.js`, data in `data/think.json`):
+  What's the threat?, Who's winning? (the two positions get closer as you
+  improve), Good move or blunder?, Blindfold boards, Guess the move (60
+  strong Lichess games) and Plan finder. Each has levels: up after 3 right in
+  a row, down after 2 wrong. Scores in `drills.<game>`.
 - **Backup reminder**: a week after you start practising, or after 50
   puzzles, the Repertoires, Tactics and Coach pages suggest saving a backup
   file, since everything lives in this browser only.

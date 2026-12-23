@@ -1139,3 +1139,30 @@ dialog.summary .row { margin-top: 14px; }
 .qb-text { flex: 1; min-width: 0; color: var(--muted); font-size: 0.9rem; }
 .quick-bar.over { background: color-mix(in srgb, #2f8a4a 14%, var(--bg)); }
 .quick-btn { margin-left: 6px; }
+
+/* Thinking games */
+.tk-title { margin-top: 26px; }
+.tk-two-wrap { grid-template-columns: minmax(0, 1fr) minmax(280px, 340px); }
+.tk-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; min-width: 0; }
+.tk-fig { margin: 0; display: grid; gap: 6px; min-width: 0; }
+.tk-fig .board-host { max-width: none; }
+.tk-cap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; font-size: 0.85rem; min-height: 40px; padding: 4px 6px; border-radius: 8px; border: 1px solid transparent; }
+.tk-cap.right { border-color: color-mix(in srgb, #2f8a4a 55%, transparent); background: color-mix(in srgb, #2f8a4a 12%, transparent); }
+.tk-cap .hint { width: 100%; }
+.tk-clock { margin: 0; font-size: 0.85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tk-score { margin: 0; }
+.tk-judge .btn { flex: 1; }
+.good-btn { border-color: color-mix(in srgb, #2f8a4a 60%, transparent); }
+.bad-btn { border-color: color-mix(in srgb, #d0453a 60%, transparent); }
+.tk-opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.tk-plans { display: grid; gap: 8px; }
+.tk-plan { display: grid; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card, transparent); color: var(--ink); font: inherit; cursor: pointer; }
+.tk-plan:hover:not([disabled]) { border-color: var(--muted); }
+.tk-plan span { color: var(--muted); font-size: 0.88rem; }
+.tk-plan .tk-plan-val { color: var(--ink); font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+.tk-plan.right { border-color: color-mix(in srgb, #2f8a4a 60%, transparent); background: color-mix(in srgb, #2f8a4a 12%, transparent); }
+.tk-plan.wrong { border-color: color-mix(in srgb, #d0453a 60%, transparent); background: color-mix(in srgb, #d0453a 10%, transparent); }
+.tk-plan[disabled] { cursor: default; }
+@media (max-width: 860px) {
+  .tk-two-wrap { grid-template-columns: minmax(0, 1fr); }
+}

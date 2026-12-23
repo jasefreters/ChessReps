@@ -122,3 +122,23 @@ test('Your progress keeps a daily summary for a year, and milestones are only an
     assert.ok(!d.activity[dayKey(t - 30 * 864e5)], 'the detailed log keeps two weeks');
   } finally { Date.now = real; }
 });
+
+test('Thinking games data: every position, move and game is legal', async () => {
+  const fs = await import('node:fs');
+  const { Chess } = await import('../js/chesslib.js');
+  const T = JSON.parse(fs.readFileSync(new URL('../data/think.json', import.meta.url)));
+  const ok = (fen, u) => { try { new Chess(fen).move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); return true; } catch { return false; } };
+  const pass = (fen) => { const p = fen.split(' '); p[1] = p[1] === 'w' ? 'b' : 'w'; p[3] = '-'; return p.join(' '); };
+  assert.ok(T.pos.length >= 500 && T.plans.length >= 100 && T.games.length >= 40);
+  for (const [fen, best, , alt, , thr] of T.pos) {
+    assert.ok(ok(fen, best), `best ${best} in ${fen}`);
+    if (alt) assert.ok(ok(fen, alt), `alt ${alt} in ${fen}`);
+    if (thr) assert.ok(ok(pass(fen), thr), `threat ${thr} in ${fen}`);
+  }
+  for (const p of T.plans) {
+    assert.strictEqual(p.opts.length, 3);
+    for (const [u] of p.opts) assert.ok(ok(p.fen, u), `plan ${u} in ${p.fen}`);
+    assert.ok(p.opts.slice(1).every((o) => o[2] < p.opts[0][2]), 'the first plan is the best');
+  }
+  for (const g of T.games) { const c = new Chess(); for (const m of g.m.split(' ')) c.move(m); assert.ok(['1-0', '0-1'].includes(g.r)); }
+});

@@ -28,6 +28,14 @@ domain and released under the CC0 1.0 Public Domain Dedication.
 (https://database.lichess.org/#puzzles), released under the CC0 1.0 Public
 Domain Dedication.
 
+## Thinking games
+
+`data/think.json` holds positions from the Lichess puzzle database and 60 games
+between players rated 2400+ from the Lichess game database
+(https://database.lichess.org/), both released under CC0 (public domain). Player
+names are left out. The scores and best moves in it were worked out with
+Stockfish 17.1 (below) when the file was made.
+
 ## Stockfish
 
 `engine/stockfish-17.1-lite-single-03e3232.js` and `.wasm` are the
