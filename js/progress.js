@@ -248,7 +248,7 @@ export function weekReport(data) {
     <p class="wk-goal"><span aria-hidden="true">🎯</span> ${goal}</p>`;
   const text = [`My chess week on Book Moves:`, `${now.trained} of 7 days trained`, `${now.p} puzzles solved${now.first === null ? '' : `, ${pct(now.first)} first try`}`,
     rating === null ? '' : `Puzzle rating ${rating}${change ? ` (${change > 0 ? '+' : ''}${change})` : ''}`, `Next week: ${goal}`].filter(Boolean).join('\n');
-  return { html, text };
+  return { html, text, numbers: { trained: now.trained, p: now.p, first: now.first, rating, change } };
 }
 
 export function progressHtml(data, esc) {
@@ -262,7 +262,7 @@ export function progressHtml(data, esc) {
     <h2 class="section-title" id="pg-title">Your progress</h2>
     <div class="pg-grid">
       <div class="card pg-card pg-wide wk-card">
-        <div class="wk-head"><h3 class="label">Your week</h3><button class="btn small" type="button" data-act="share-week">Share my week</button></div>
+        <div class="wk-head"><h3 class="label">Your week</h3><div class="row"><a class="btn small ghost" href="#league">Mates league</a><button class="btn small" type="button" data-act="share-week">Share my week</button></div></div>
         ${weekReport(data).html}
       </div>
       <div class="card pg-card pg-wide">

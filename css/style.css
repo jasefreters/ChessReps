@@ -1199,3 +1199,14 @@ dialog.summary .row { margin-top: 14px; }
 .tk-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .tk-three .btn { padding-left: 6px; padding-right: 6px; white-space: normal; line-height: 1.2; }
 .tk-race-count strong { font-size: 1.2rem; color: var(--ink); }
+
+/* Mates league */
+.league-table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+.league-table th { text-align: left; font-size: 0.75rem; color: var(--muted); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.league-table td { padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.league-table tr.me td { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.league-table tr.old td { opacity: 0.55; }
+.league-table td:first-child { color: var(--muted); width: 1.5em; }
+.league textarea { width: 100%; box-sizing: border-box; }
+@media (max-width: 520px) { .league-table th:nth-child(5), .league-table td:nth-child(5) { display: none; } .league-table { font-size: 0.85rem; } }
+.wk-head .row { gap: 6px; }

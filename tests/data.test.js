@@ -141,4 +141,10 @@ test('Thinking games data: every position, move and game is legal', async () => 
     assert.ok(p.opts.slice(1).every((o) => o[2] < p.opts[0][2]), 'the first plan is the best');
   }
   for (const g of T.games) { const c = new Chess(); for (const m of g.m.split(' ')) c.move(m); assert.ok(['1-0', '0-1'].includes(g.r)); }
+  // Find the defence: the defending move is legal and holds far better than the next best.
+  assert.ok(T.defend.length >= 100);
+  for (const [fen, best, sc, second] of T.defend) {
+    assert.ok(ok(fen, best), `defence ${best} in ${fen}`);
+    assert.ok(sc - second >= 150, `defence gap in ${fen}`);
+  }
 });

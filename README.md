@@ -97,6 +97,16 @@ you miss come back sooner.
   in place of plain puzzles), Blindfold boards when there are lots of mistakes, Analyse my last game
   after each chess.com game, and Guess the move as the rest-day extra. Each
   answer is logged as `think:<game>` so those tasks tick themselves.
+- **Daily challenge** (`#daily`, Tactics and My Coach): one puzzle a day, the
+  same for everyone (picked from the date), with a result to share such as
+  "🟩 0:48 · first try". Results in `drills.daily.days`.
+- **Mates league** (`#league`, from Your week): no accounts or server. Each
+  player shares a code (`BM1.` and the week's numbers with a nickname) and
+  pastes in their mates' codes for a table. Saved in `league`.
+- **Blunder check, Knight routes, What's their plan?** (thinking games): tap
+  every capture and check before moving (against the clock, then both sides);
+  a knight's shortest route around pawn-guarded squares; guess the opponent's
+  plan in a master game, then watch it play on.
 - **Personal bests** (Your progress): longest streak, most puzzles in a
   day, highest puzzle rating and best rounds, with a note when one is beaten
   (`bests` in saved data: value and the day it was beaten).

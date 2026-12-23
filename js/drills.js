@@ -191,7 +191,7 @@ export function createDrills(ctx) {
       </ul>
       <h2 class="section-title tk-title">Thinking games</h2>
       <p class="hint">Train how you look at a position: threats, who's better, which plan.</p>
-      <ul class="theme-grid drill-grid">${Object.entries(THINK).map(([id, x]) => `
+      <ul class="theme-grid drill-grid">${Object.entries(THINK).filter(([, x]) => !x.hidden).map(([id, x]) => `
         <li><a class="theme-card" href="#drill-${id}"><strong>${esc(x.name)}</strong><span>${esc(x.text)}</span><span class="hint">${esc(best[id])}</span></a></li>`).join('')}
       </ul>
       <p class="hint">Positions from the Lichess puzzle database (public domain) and, for Win it from here, from your own games once My Coach has scanned them.</p>

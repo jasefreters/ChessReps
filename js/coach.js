@@ -12,6 +12,7 @@ import { activityOn, logActivity } from './activity.js';
 import { dueIds, enrolMistakes } from './review.js';
 import { progressHtml } from './progress.js';
 import { dayKey } from './srs.js';
+import { dailyDone } from './think.js';
 
 const API = 'https://api.chess.com/pub/player/';
 const DRAWS = new Set(['agreed', 'repetition', 'stalemate', 'insufficient', '50move', 'timevsinsufficient']);
@@ -501,7 +502,8 @@ export function createCoach(ctx) {
       ? `<p class="today-done">${real.length ? 'Done for today ✓ See you tomorrow.' : 'Rest day. See you tomorrow.'}</p>`
       : `<a class="btn primary start-btn" href="${esc(tasks[next].href || '#coach')}" ${ext(tasks[next].href)}>${started ? `Next: ${esc(tasks[next].text)} →` : "Start today's training →"}</a>
         <a class="btn ghost quick-btn" href="#quick">Only got 5 minutes?</a>
-        <a class="btn ghost quick-btn" href="#warmup">Warm up before a game (3 min)</a>`;
+        <a class="btn ghost quick-btn" href="#warmup">Warm up before a game (3 min)</a>
+        <a class="btn ghost quick-btn" href="#daily">Daily challenge${dailyDone(getData()) ? ' ✓' : ''}</a>`;
 
     const opLine = ops.length ? `<div class="op-lines">${ops.map((o) => {
       const r = repForOpening(o);

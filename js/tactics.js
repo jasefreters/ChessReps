@@ -2,6 +2,7 @@
 // puzzle player (hint, solution, retry), and a setup board for adding your
 // own puzzles. Your own puzzles stay in this browser; they aren't published.
 
+import { dailyDone } from './think.js';
 import { Chess } from './chesslib.js';
 import { Board } from './board.js';
 import { PIECES } from './pieces.js';
@@ -159,7 +160,7 @@ export function createTactics(ctx) {
       </div>
       ${backupCard()}
       ${reviewHtml()}
-      <p class="row"><a class="btn small" href="#quick">5-minute session</a><a class="btn small" href="#warmup">Pre-game warm-up</a><a class="btn small ghost" href="#progress">Your progress →</a></p>
+      <p class="row"><a class="btn small primary" href="#daily">Daily challenge${dailyDone(getData()) ? ' ✓' : ''}</a><a class="btn small" href="#quick">5-minute session</a><a class="btn small" href="#warmup">Pre-game warm-up</a><a class="btn small ghost" href="#progress">Your progress →</a></p>
       <ul class="rep-list" id="tac-sets"><li class="empty">Loading puzzles…</li></ul>
 
       <div class="section-head">

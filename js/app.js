@@ -266,11 +266,13 @@ function route() {
   const h = location.hash.replace(/^#/, '');
   document.querySelectorAll('.topbar nav a').forEach((a) => {
     const target = a.getAttribute('href').slice(1);
-    const onTactics = h === 'tactics' || h.startsWith('puzzle') || h.startsWith('drill');
-    const onCoach = h.startsWith('coach') || h === 'progress';
+    const onTactics = h === 'tactics' || h === 'daily' || h.startsWith('puzzle') || h.startsWith('drill');
+    const onCoach = h.startsWith('coach') || h === 'progress' || h === 'league';
     a.classList.toggle('active', target === 'tactics' ? onTactics : target === 'coach' ? onCoach : !onTactics && !onCoach);
   });
   if (h === 'quick') return startQuick();
+  if (h === 'daily') { thinkView.render('daily'); window.scrollTo(0, 0); return; }
+  if (h === 'league') { renderLeague(); window.scrollTo(0, 0); return; }
   if (h === 'warmup') return startWarmup();
   if (h === 'coach' || h.startsWith('coach-')) coachView.render(h);
   else if (h === 'progress') renderProgress();
@@ -1210,6 +1212,20 @@ const actions = {
     installEvent = null;
     document.querySelectorAll('.install-box').forEach((el) => { el.outerHTML = installHtml(); });
   },
+  'league-share': async () => {
+    const text = `My Book Moves league code: ${leagueCode()}\nAdd it under Your progress → Mates league: ${location.origin}${location.pathname}#league`;
+    try {
+      if (navigator.share) { await navigator.share({ text }); return; }
+      await navigator.clipboard.writeText(text);
+      toast('Copied. Paste it to your mates.');
+    } catch (err) { if (!err || err.name !== 'AbortError') toast("Sharing isn't available here."); }
+  },
+  'league-remove': (el) => {
+    const L = (data.league ||= { name: '', friends: {} });
+    delete (L.friends || {})[el.dataset.name];
+    persist();
+    renderLeague();
+  },
   'share-week': async () => {
     const { text } = weekReport(data);
     try {
@@ -1398,6 +1414,24 @@ document.getElementById('quick-bar')?.addEventListener('click', (e) => {
 });
 
 app.addEventListener('submit', (e) => {
+  if (e.target.id === 'league-name' || e.target.id === 'league-add') {
+    e.preventDefault();
+    const L = (data.league ||= { name: '', friends: {} });
+    L.friends ||= {};
+    const f = new FormData(e.target);
+    if (e.target.id === 'league-name') { L.name = String(f.get('nick') || '').trim().slice(0, 24); persist(); renderLeague('Saved.'); return; }
+    const codes = readCodes(f.get('codes'));
+    const mine = L.name || 'Me';
+    let added = 0;
+    for (const c of codes) {
+      if (c.n === mine) continue;
+      const prev = L.friends[c.n];
+      if (!prev || prev.w <= c.w) { L.friends[c.n] = c; added++; }
+    }
+    persist();
+    renderLeague(codes.length ? (added ? `Added ${plural(added, 'code')}.` : 'Those codes were already in, or older than the ones you have.') : "That doesn't look like a league code. It starts with BM1.");
+    return;
+  }
   if (e.target.id !== 'new-rep-form') return;
   e.preventDefault();
   const form = new FormData(e.target);
@@ -1452,6 +1486,72 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft') editorJump(Math.max(0, editor.sans.length - 1));
   if (e.key === 'Home') editorJump(0);
 });
+
+// ---------------------------------------------------------------- mates league
+
+// No server: each player shares a short code with their week's numbers, and pastes in their mates' codes.
+// A code is "BM1." and base64url JSON { n: nickname, w: day made, d: days trained, p: puzzles, f: first-try %, r: rating, c: rating change }.
+function leagueCode() {
+  const { numbers: x } = weekReport(data);
+  const o = { n: (data.league || {}).name || 'Me', w: dayKey(Date.now()), d: x.trained, p: x.p, f: x.first === null ? null : Math.round(x.first * 100), r: x.rating, c: x.change };
+  return `BM1.${btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
+}
+
+function readCodes(text) {
+  const out = [];
+  for (const m of String(text).matchAll(/BM1\.([A-Za-z0-9_-]+)/g)) {
+    try {
+      const o = JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')))));
+      if (typeof o.n === 'string' && o.n.trim() && /^\d{4}-\d{2}-\d{2}$/.test(o.w) && Number.isFinite(o.d) && Number.isFinite(o.p)) {
+        out.push({ n: o.n.trim().slice(0, 24), w: o.w, d: Math.max(0, Math.min(7, o.d)), p: Math.max(0, Math.min(5000, o.p)), f: Number.isFinite(o.f) ? o.f : null, r: Number.isFinite(o.r) ? o.r : null, c: Number.isFinite(o.c) ? o.c : null });
+      }
+    } catch { /* not a code */ }
+  }
+  return out;
+}
+
+function renderLeague(msg = '') {
+  const L = (data.league ||= { name: '', friends: {} });
+  const me = readCodes(leagueCode())[0];
+  me.me = true;
+  const rows = [me, ...Object.values(L.friends || {})].sort((a, b) => b.d - a.d || b.p - a.p);
+  const old = (r) => !r.me && (Date.now() - new Date(`${r.w}T12:00:00`)) / 864e5 > 7;
+  const fmtC = (c) => (c === null || c === undefined ? '–' : `${c > 0 ? '+' : ''}${c}`);
+  app.innerHTML = `
+  <section class="home league">
+    <a class="back" href="#progress">← Your progress</a>
+    <div class="section-head">
+      <h1 class="panel-title">Mates league</h1>
+      <p class="sub">Who trained most this week? Share your code with your mates and paste theirs in. No accounts: the codes hold just your week's numbers and a nickname.</p>
+    </div>
+    <div class="card">
+      <table class="league-table">
+        <thead><tr><th scope="col">#</th><th scope="col">Name</th><th scope="col">Days</th><th scope="col">Puzzles</th><th scope="col">First try</th><th scope="col">Rating</th><th scope="col"><span class="visually-hidden">Remove</span></th></tr></thead>
+        <tbody>${rows.map((r, i) => `<tr class="${r.me ? 'me' : ''} ${old(r) ? 'old' : ''}">
+          <td>${i + 1}</td><td>${esc(r.n)}${r.me ? ' <span class="hint">(you)</span>' : old(r) ? ` <span class="hint">(from ${esc(new Date(`${r.w}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }))})</span>` : ''}</td>
+          <td><strong>${r.d}</strong>/7</td><td>${r.p}</td><td>${r.f === null ? '–' : `${r.f}%`}</td><td>${fmtC(r.c)}</td>
+          <td>${r.me ? '' : `<button class="btn small ghost" type="button" data-act="league-remove" data-name="${esc(r.n)}" aria-label="Remove ${esc(r.n)}">✕</button>`}</td></tr>`).join('')}</tbody>
+      </table>
+      ${rows.length === 1 ? '<p class="hint">Just you so far. Share your code, and ask your mates to share theirs.</p>' : '<p class="hint">Days trained this week first, then puzzles. Codes older than a week are greyed out until your mate sends a new one.</p>'}
+    </div>
+    <div class="pg-grid">
+      <div class="card">
+        <h2 class="label">Your code</h2>
+        <form id="league-name" class="row"><label class="visually-hidden" for="league-nick">Your nickname</label>
+          <input id="league-nick" name="nick" maxlength="24" placeholder="Your nickname" value="${esc(L.name || '')}"><button class="btn small" type="submit">Save</button></form>
+        <p class="hint">Use a nickname your mates will know. It's in the code you share.</p>
+        <div class="row"><button class="btn primary" type="button" data-act="league-share">Share my code</button></div>
+      </div>
+      <div class="card">
+        <h2 class="label">Add a mate's code</h2>
+        <form id="league-add"><label class="visually-hidden" for="league-paste">Paste a code</label>
+          <textarea id="league-paste" name="codes" rows="3" placeholder="Paste the message or code (starts with BM1.)"></textarea>
+          <div class="row"><button class="btn" type="submit">Add</button></div></form>
+        <p class="form-msg" role="status">${esc(msg)}</p>
+      </div>
+    </div>
+  </section>`;
+}
 
 function renderProgress() {
   app.innerHTML = `<section class="home"><a class="back" href="#coach">← My Coach</a>${progressHtml(data, esc)}</section>`;

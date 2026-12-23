@@ -23,6 +23,10 @@ export const THINK = {
   plan: { name: 'Plan finder', text: 'A quiet position with no tactics. Three plans: pick the one Stockfish backs.' },
   defend: { name: 'Find the defence', text: "Puzzles in reverse: you're under attack and only one move holds. Find it." },
   count: { name: 'Count the trades', text: 'Pieces get taken on one square, back and forth. Who comes out ahead? Count it, then watch it play out.' },
+  scan: { name: 'Blunder check', text: 'Before you move, see everything: tap every square where a capture or a check can happen. Your side first, then both sides.' },
+  knight: { name: 'Knight routes', text: "Take the knight to the marked square in the fewest moves, without landing where an enemy pawn can take it." },
+  theirplan: { name: "What's their plan?", text: "Your opponent is about to move. Guess what they're planning, then watch the game to see if you were right." },
+  daily: { name: 'Daily challenge', text: 'One puzzle a day, the same for everyone. Share your result with your mates.', hidden: true },
   race: { name: 'Endgame races', text: 'Checkmate with a queen or rook against Stockfish within a set number of moves. Fewer spare moves each level.' },
 };
 
@@ -43,7 +47,7 @@ const fmt = (v) => (Math.abs(v) >= 2900 ? (v > 0 ? 'winning (mate)' : 'lost (mat
 const san = (fen, u) => { try { return new Chess(fen).move(uci(u)).san; } catch { return u; } };
 
 /** Max level for each game; you go up after 3 right in a row and down after 2 wrong in a row. */
-const MAX = { threat: 3, winning: 7, judge: 3, blind: 5, guess: 1, plan: 2, defend: 2, count: 5, race: 5 };
+const MAX = { threat: 3, winning: 7, judge: 3, blind: 5, guess: 1, plan: 2, defend: 2, count: 5, race: 5, scan: 3, knight: 4, theirplan: 1, daily: 1 };
 const GAPS = [0, 700, 450, 300, 200, 130, 80, 50]; // Who's winning: the smallest gap at each level (centipawns)
 const BLIND = [null, { n: 7, secs: 10 }, { n: 10, secs: 8 }, { n: 14, secs: 7 }, { n: 20, secs: 6 }, { n: 32, secs: 5 }];
 
@@ -75,6 +79,13 @@ function passFen(fen) {
   p[1] = other(p[1]);
   p[3] = '-';
   return p.join(' ');
+}
+
+/** Whether today's daily challenge is done, for the links to it. */
+export function dailyDone(data) {
+  const d = new Date();
+  const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return Boolean((((data.drills || {}).daily || {}).days || {})[k]);
 }
 
 export function createThink(ctx) {
@@ -142,9 +153,9 @@ export function createThink(ctx) {
     p.innerHTML = `
       <a class="back" href="#drills">← Drills</a>
       <div class="panel-head">
-        <p class="eyebrow">Thinking game</p>
-        <h2 class="panel-title">${esc(THINK[s.kind].name)}</h2>
-        <p class="meta">${MAX[s.kind] > 1 ? `<span>Level ${level(s.kind)} of ${MAX[s.kind]}</span>` : ''}<span>${s.right} of ${s.tried} right this time</span>${r.tried ? `<span>${r.right || 0} of ${r.tried} all time</span>` : ''}</p>
+        <p class="eyebrow">${s.kind === 'daily' ? `Daily challenge #${dailyNumber()}` : 'Thinking game'}</p>
+        <h2 class="panel-title">${esc(s.kind === 'daily' ? "Today's puzzle" : THINK[s.kind].name)}</h2>
+        <p class="meta" ${s.kind === 'daily' ? 'hidden' : ''}>${MAX[s.kind] > 1 ? `<span>Level ${level(s.kind)} of ${MAX[s.kind]}</span>` : ''}<span>${s.right} of ${s.tried} right this time</span>${r.tried ? `<span>${r.right || 0} of ${r.tried} all time</span>` : ''}</p>
       </div>
       ${body}
       <p class="hint">${esc(THINK[s.kind].text)}</p>`;
@@ -172,7 +183,7 @@ export function createThink(ctx) {
     if (!s) return;
     if (s.tick) clearInterval(s.tick);
     if (s.timer) clearTimeout(s.timer);
-    ({ threat: nextThreat, winning: nextWinning, judge: nextJudge, blind: nextBlind, guess: nextGuess, plan: nextPlan, defend: nextDefend, count: nextCount, race: nextRace })[s.kind]();
+    ({ threat: nextThreat, winning: nextWinning, judge: nextJudge, blind: nextBlind, guess: nextGuess, plan: nextPlan, defend: nextDefend, count: nextCount, race: nextRace, scan: nextScan, knight: nextKnight, theirplan: nextTheirPlan, daily: startDaily })[s.kind]();
   }
 
   const fresh = (list) => {
@@ -874,6 +885,424 @@ export function createThink(ctx) {
     return true;
   }
 
+  // ------------------------------------------------------------ Blunder check
+
+  /** Squares where the side to move (and, with `both`, the other side) can capture or give check. */
+  function scanTargets(fen, both) {
+    const out = new Map();
+    const add = (c) => { for (const m of c.moves({ verbose: true })) if (m.captured || /[+#]/.test(m.san)) (out.get(m.to) || out.set(m.to, []).get(m.to)).push(m); };
+    add(new Chess(fen));
+    if (both) { try { add(new Chess(passFen(fen))); } catch { /* the other side is in check: skip */ } }
+    return out;
+  }
+
+  const SCAN = [null, { both: false, secs: 25, n: [2, 5] }, { both: true, secs: 25, n: [3, 8] }, { both: true, secs: 15, n: [4, 9] }];
+
+  function nextScan() {
+    const L = SCAN[level('scan')];
+    let item = null;
+    for (let i = 0; i < 300 && !item; i++) {
+      const p = pick(s.data.pos);
+      if (s.seen.has(p.fen) || new Chess(p.fen).inCheck()) continue;
+      const t = scanTargets(p.fen, L.both);
+      if (t.size >= L.n[0] && t.size <= L.n[1]) item = { fen: p.fen, turn: p.turn, targets: t };
+      s.seen.add(p.fen);
+    }
+    s.item = { ...item, picked: new Set(), left: L.secs, checked: false };
+    const b = new Board(document.getElementById('board'), { onSquareClick: scanTap });
+    boards = [b];
+    b.setOrientation(item.turn);
+    b.setGame(new Chess(item.fen));
+    scanPanel();
+    s.tick = setInterval(() => {
+      if (!s || s.item.checked) return;
+      s.item.left--;
+      const bar = document.getElementById('tk-scan-bar');
+      if (bar) bar.style.width = `${(s.item.left / L.secs) * 100}%`;
+      const t = document.getElementById('tk-scan-left');
+      if (t) t.textContent = `${s.item.left}s`;
+      if (s.item.left <= 0) checkScan();
+    }, 1000);
+  }
+
+  function scanTap(sq) {
+    const it = s && s.item;
+    if (!it || it.checked) return;
+    if (it.picked.has(sq)) { it.picked.delete(sq); delete boards[0].marks[sq]; boards[0].render(); } else { it.picked.add(sq); boards[0].marks[sq] = 'hint'; boards[0].render(); }
+    const n = document.getElementById('tk-scan-n');
+    if (n) n.textContent = it.picked.size;
+  }
+
+  function checkScan() {
+    const it = s.item;
+    it.checked = true;
+    clearInterval(s.tick);
+    const b = boards[0];
+    b.marks = {};
+    let right = 0;
+    let wrong = 0;
+    for (const sq of it.targets.keys()) { if (it.picked.has(sq)) { right++; b.marks[sq] = 'good'; } else b.marks[sq] = 'miss'; }
+    for (const sq of it.picked) if (!it.targets.has(sq)) { wrong++; b.marks[sq] = 'bad'; }
+    b.setArrows([...it.targets.values()].flat().slice(0, 14).map((m) => ({ from: m.from, to: m.to, kind: m.color === it.turn ? 'main' : 'answer' })));
+    b.render();
+    const ok = right === it.targets.size && !wrong;
+    s.tried++;
+    if (ok) s.right++;
+    it.result = { ok, right, missed: it.targets.size - right, wrong };
+    score('scan', ok);
+    scanPanel();
+  }
+
+  function scanPanel() {
+    const it = s.item;
+    const L = SCAN[level('scan')];
+    let body;
+    if (!it.checked) {
+      body = status('ask', `${colorName(it.turn)} to move. ${L.both ? 'Both sides' : 'Your side only'}`, `Tap every square where ${L.both ? 'either side' : colorName(it.turn)} can capture something or give check. Tap again to undo.`)
+        + `<div class="bar drill-clock" aria-hidden="true"><span id="tk-scan-bar" style="width:${(it.left / L.secs) * 100}%"></span></div>`
+        + `<p class="tk-clock"><span id="tk-scan-n">${it.picked.size}</span> tapped · <span id="tk-scan-left">${it.left}s</span> left</p>`
+        + '<div class="row dock-actions"><button class="btn primary" type="button" data-tk="scan-check">Check</button></div>';
+    } else {
+      const r = it.result;
+      body = status(r.ok ? 'good' : 'bad', r.ok ? `All ${it.targets.size} found` : `${r.right} of ${it.targets.size} found${r.wrong ? `, ${r.wrong} wrong` : ''}`,
+        `Green: found. Orange: missed. Red: nothing happens there.${L.both ? ' Blue arrows are your moves, red are theirs.' : ''} In a game, this is the 10-second check before every move.`) + nextBtn();
+    }
+    panel(body);
+  }
+
+  // ------------------------------------------------------------ Knight routes
+
+  const KNIGHT = [null, { pawns: 0, d: [3, 4] }, { pawns: 2, d: [3, 5] }, { pawns: 4, d: [3, 5] }, { pawns: 6, d: [4, 6] }];
+  const sqName = (f, r) => String.fromCharCode(97 + f) + (r + 1);
+  const knightSteps = (sq) => {
+    const f = sq.charCodeAt(0) - 97;
+    const r = Number(sq[1]) - 1;
+    return [[1, 2], [2, 1], [2, -1], [1, -2], [-1, -2], [-2, -1], [-2, 1], [-1, 2]].map(([a, b]) => [f + a, r + b]).filter(([x, y]) => x >= 0 && x < 8 && y >= 0 && y < 8).map(([x, y]) => sqName(x, y));
+  };
+
+  function knightRoute(from, to, bad) {
+    const prev = new Map([[from, null]]);
+    const q = [from];
+    while (q.length) {
+      const x = q.shift();
+      if (x === to) break;
+      for (const y of knightSteps(x)) if (!prev.has(y) && !bad.has(y)) { prev.set(y, x); q.push(y); }
+    }
+    if (!prev.has(to)) return null;
+    const path = [];
+    for (let x = to; x; x = prev.get(x)) path.unshift(x);
+    return path;
+  }
+
+  function nextKnight() {
+    const L = KNIGHT[level('knight')];
+    const all = [];
+    for (let f = 0; f < 8; f++) for (let r = 0; r < 8; r++) all.push(sqName(f, r));
+    let item = null;
+    while (!item) {
+      const pawns = shuffle(all.filter((q) => q[1] !== '1' && q[1] !== '8')).slice(0, L.pawns);
+      const bad = new Set(pawns);
+      for (const p of pawns) { const f = p.charCodeAt(0) - 97; const r = Number(p[1]) - 1; for (const df of [-1, 1]) if (f + df >= 0 && f + df < 8 && r > 0) bad.add(sqName(f + df, r - 1)); }
+      const free = all.filter((q) => !bad.has(q));
+      const from = pick(free);
+      const to = pick(free);
+      const path = from !== to && knightRoute(from, to, bad);
+      if (path && path.length - 1 >= L.d[0] && path.length - 1 <= L.d[1]) item = { from, to, pawns, bad, best: path, at: from, moves: 0, trail: [from], done: false };
+    }
+    s.item = item;
+    const b = new Board(document.getElementById('board'), { onSquareClick: knightTap });
+    boards = [b];
+    b.setOrientation('w');
+    knightDraw();
+    knightPanel();
+  }
+
+  function knightDraw() {
+    const it = s.item;
+    const map = { [it.at]: 'wN' };
+    for (const p of it.pawns) map[p] = 'bP';
+    const b = boards[0];
+    b.setPieces(map);
+    b.marks = { [it.to]: 'hint' };
+    if (it.done && it.result.taken) b.marks[it.at] = 'bad';
+    b.render();
+  }
+
+  function knightTap(sq) {
+    const it = s && s.item;
+    if (!it || it.done || !knightSteps(it.at).includes(sq) || it.pawns.includes(sq)) return;
+    it.at = sq;
+    it.moves++;
+    it.trail.push(sq);
+    if (it.bad.has(sq)) finishKnight({ ok: false, taken: true });
+    else if (sq === it.to) finishKnight({ ok: it.moves === it.best.length - 1 });
+    else { knightDraw(); knightPanel(); }
+  }
+
+  function finishKnight(result) {
+    const it = s.item;
+    it.done = true;
+    it.result = result;
+    s.tried++;
+    if (result.ok) s.right++;
+    score('knight', result.ok);
+    knightDraw();
+    const arrows = [];
+    for (let i = 1; i < it.best.length; i++) arrows.push({ from: it.best[i - 1], to: it.best[i], kind: 'main' });
+    if (!result.ok) boards[0].setArrows(arrows);
+    knightPanel();
+  }
+
+  function knightPanel() {
+    const it = s.item;
+    const fewest = it.best.length - 1;
+    let body;
+    if (!it.done) {
+      body = status('ask', `Knight to ${it.to} in ${fewest} moves`, `Tap a square to jump there.${it.pawns.length ? " Don't land where a pawn can take the knight (pawns take diagonally forward, down the board)." : ''}`)
+        + `<p class="tk-clock"><strong>${it.moves}</strong> move${it.moves === 1 ? '' : 's'} so far</p>`;
+    } else {
+      const r = it.result;
+      body = status(r.ok ? 'good' : 'bad', r.taken ? 'Taken by a pawn' : r.ok ? `There in ${it.moves}: the fewest` : `There in ${it.moves}; ${fewest} was possible`,
+        r.ok ? 'Quick knight vision. It pays off every time you look for forks.' : `A shortest route: ${it.best.join(' → ')}.`) + nextBtn();
+    }
+    panel(body);
+  }
+
+  // ------------------------------------------------------------ What's their plan?
+
+  /** What kind of plan a quiet move is: the same labels as Plan finder (null for checks and odd captures). */
+  function planCategory(c, m) {
+    const me = c.turn();
+    const them = other(me);
+    const fileOf = (sq) => sq.charCodeAt(0) - 97;
+    const rankOf = (sq) => Number(sq[1]) - 1;
+    let ek = null;
+    for (const row of c.board()) for (const x of row) if (x && x.type === 'k' && x.color === them) ek = x.square;
+    if (m.san.startsWith('O-O')) return 'castle';
+    if (/[+#]/.test(m.san)) return null;
+    if (m.captured) return V[m.captured] === V[m.piece] && m.piece !== 'p' ? 'trade' : null;
+    if (m.piece === 'p') {
+      if ('cdef'.includes(m.to[0]) && [3, 4].includes(rankOf(m.to))) return 'centre';
+      if (Math.abs(fileOf(m.to) - fileOf(ek)) <= 1) return 'storm';
+      return 'space';
+    }
+    if (m.piece === 'r') {
+      let own = false;
+      for (const row of c.board()) for (const x of row) if (x && x.type === 'p' && x.color === me && x.square[0] === m.to[0]) own = true;
+      if (!own && m.from[0] !== m.to[0]) return 'file';
+    }
+    if (m.piece === 'k') return null;
+    if (Math.max(Math.abs(fileOf(m.to) - fileOf(ek)), Math.abs(rankOf(m.to) - rankOf(ek))) <= 2) return 'king';
+    return 'improve';
+  }
+
+  function nextTheirPlan() {
+    let item = null;
+    for (let tries = 0; tries < 200 && !item; tries++) {
+      const g = pick(s.data.games);
+      const moves = g.m.split(' ');
+      const ply = 14 + Math.floor(Math.random() * Math.min(26, moves.length - 20));
+      const c = new Chess();
+      let last = null;
+      for (let i = 0; i < ply; i++) { const mv = c.move(moves[i]); last = { from: mv.from, to: mv.to }; }
+      if (c.inCheck()) continue;
+      const legal = c.moves({ verbose: true });
+      const real = legal.find((m) => m.san === moves[ply]);
+      const cat = real && planCategory(c, real);
+      if (!cat) continue;
+      const byCat = {};
+      for (const m of legal) { const k = planCategory(c, m); if (k && k !== cat) (byCat[k] ||= []).push(m); }
+      const cats = shuffle(Object.keys(byCat)).slice(0, 2);
+      if (cats.length < 2) continue;
+      const opts = shuffle([{ m: real, cat, real: true }, ...cats.map((k) => ({ m: pick(byCat[k]), cat: k }))]);
+      item = { fen: c.fen(), c, g, moves, ply, last, opts, them: c.turn(), real: moves[ply] };
+    }
+    s.item = item;
+    s.answered = false;
+    const b = new Board(document.getElementById('board'));
+    boards = [b];
+    b.setOrientation(other(item.them));
+    b.setGame(item.c, item.last);
+    theirPlanPanel();
+  }
+
+  function theirPlanPanel(choice = null) {
+    const it = s.item;
+    const them = colorName(it.them);
+    let body = status(choice === null ? 'ask' : it.opts[choice].real ? 'good' : 'bad',
+      choice === null ? `You're ${colorName(other(it.them))}. ${them} is about to move.` : it.opts[choice].real ? 'Right: that was their plan' : `They had another plan`,
+      choice === null ? `What is ${them} planning? Think about their worst piece, their pawn breaks and your king.` : `${them} played ${esc(it.real)}. ${it.playing ? 'Watch the next few moves of the game.' : 'That was the game.'}`);
+    body += `<div class="tk-plans">${it.opts.map((o, i) => `<button class="tk-plan ${choice !== null && o.real ? 'right' : ''} ${choice === i && !o.real ? 'wrong' : ''}" type="button" data-tk="theirplan" data-i="${i}" ${choice !== null ? 'disabled' : ''}>
+      <strong>${esc(PLAN_NAMES[o.cat])}</strong><span>with ${esc(o.m.san)}</span></button>`).join('')}</div>`;
+    if (choice !== null) body += it.playing ? '<p class="loading">Playing on…</p>' : nextBtn();
+    panel(body);
+  }
+
+  function playOn(n, done) {
+    const it = s.item;
+    const my = token;
+    it.playing = true;
+    let k = 0;
+    const step = () => {
+      if (my !== token || !s) return;
+      if (k >= n || it.ply >= it.moves.length) { it.playing = false; done(); return; }
+      const mv = it.c.move(it.moves[it.ply]);
+      it.ply++;
+      k++;
+      boards[0].setGame(it.c, { from: mv.from, to: mv.to });
+      s.timer = setTimeout(step, 1100);
+    };
+    step();
+  }
+
+  // ------------------------------------------------------------ Daily challenge
+
+  const DAILY_START = '2026-12-24';
+  const dayKeyOf = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  function dailyNumber(day = dayKeyOf(Date.now())) {
+    return Math.max(1, Math.round((new Date(`${day}T12:00:00`) - new Date(`${DAILY_START}T12:00:00`)) / 864e5) + 1);
+  }
+
+  let puzzlePromise = null;
+  async function dailyPuzzle(day) {
+    if (!puzzlePromise) puzzlePromise = fetch(new URL('../data/puzzles.json', import.meta.url)).then((r) => r.json()).catch((e) => { puzzlePromise = null; throw e; });
+    const d = await puzzlePromise;
+    const all = [];
+    const seen = new Set();
+    for (const c of d.categories) for (const p of c.puzzles) if (!seen.has(p.id) && p.rating >= 900 && p.rating <= 1600) { seen.add(p.id); all.push(p); }
+    all.sort((a, b) => (a.id < b.id ? -1 : 1));
+    // The same puzzle for everyone on the same day: a fixed shuffle of the list, stepped through day by day.
+    const n = dailyNumber(day);
+    return all[(n * 7919) % all.length];
+  }
+
+  async function startDaily() {
+    const day = dayKeyOf(Date.now());
+    const my = token;
+    const p = await dailyPuzzle(day);
+    if (my !== token || !s) return;
+    const moves = p.moves.split(' ');
+    const c = new Chess(p.fen);
+    const rec2 = ((getData().drills ||= {}).daily ||= { days: {} });
+    const prev = rec2.days[day];
+    s.item = { p, day, moves, c, idx: 0, tries: 0, hint: false, shown: false, start: 0, done: false, prev, me: other(c.turn()) };
+    const b = new Board(document.getElementById('board'), {
+      canMove: (col) => Boolean(s && s.item && !s.item.done && !s.item.busy && col === s.item.me && s.item.idx % 2 === 1),
+      onMove: dailyMove,
+    });
+    boards = [b];
+    b.setOrientation(s.item.me);
+    b.setGame(c);
+    dailyPanel();
+    s.item.busy = true;
+    s.timer = setTimeout(() => { dailyReply(); s.item.start = Date.now(); }, 700);
+  }
+
+  function dailyReply() {
+    const it = s.item;
+    const mv = it.c.move(uci(it.moves[it.idx]));
+    it.idx++;
+    boards[0].setGame(it.c, { from: mv.from, to: mv.to });
+    it.busy = false;
+    dailyPanel();
+  }
+
+  function dailyMove(m) {
+    const it = s && s.item;
+    if (!it || it.done || it.busy) return false;
+    const fen = it.c.fen();
+    const want = it.moves[it.idx];
+    const test = new Chess(fen);
+    let mv;
+    try { mv = test.move(m); } catch { return false; }
+    if (ucis(mv) === want || test.isCheckmate()) {
+      it.c.move(m);
+      it.idx++;
+      boards[0].marks = {};
+      boards[0].setGame(it.c, { from: mv.from, to: mv.to });
+      if (it.idx >= it.moves.length || it.c.isCheckmate()) { finishDaily(); return true; }
+      it.busy = true;
+      dailyPanel('good');
+      s.timer = setTimeout(dailyReply, 600);
+      return true;
+    }
+    it.tries++;
+    boards[0].mark(mv.to, 'bad', 700);
+    dailyPanel('bad');
+    return false;
+  }
+
+  function finishDaily() {
+    const it = s.item;
+    it.done = true;
+    const ms = Date.now() - (it.start || Date.now());
+    const result = { first: !it.tries && !it.hint && !it.shown, tries: it.tries, hint: it.hint, shown: it.shown, ms };
+    it.result = result;
+    const r = (getData().drills.daily ||= { days: {} });
+    if (!it.prev) { r.days[it.day] = result; logActivity(getData(), 'drill:daily'); persist(); }
+    dailyPanel();
+  }
+
+  function dailyStreak() {
+    const days = ((getData().drills || {}).daily || {}).days || {};
+    let n = 0;
+    let t = Date.now();
+    if (!days[dayKeyOf(t)]) t -= 864e5;
+    while (days[dayKeyOf(t)]) { n++; t -= 864e5; }
+    return n;
+  }
+
+  function dailyShareText(res, n) {
+    const squares = `${'🟥'.repeat(Math.min(res.tries, 5))}${res.shown ? '⬛' : '🟩'}${res.hint ? ' 💡' : ''}`;
+    const link = `${location.origin}${location.pathname}#daily`;
+    return `Book Moves daily #${n}\n${squares}${res.shown ? ' looked at the solution' : ` ${clock(res.ms)}${res.first ? ' · first try' : ''}`}\n${link}`;
+  }
+
+  function dailyPanel(flash = null) {
+    const it = s.item;
+    const n = dailyNumber(it.day);
+    const res = it.prev || (it.done ? it.result : null);
+    let body = '';
+    if (it.prev && !it.done) body += status('done', `You've done today's challenge`, `${it.prev.shown ? 'You looked at the solution.' : it.prev.first ? `✓ First try in ${clock(it.prev.ms)}.` : `Solved after ${it.prev.tries} wrong move${it.prev.tries === 1 ? '' : 's'}${it.prev.hint ? ' and a hint' : ''} in ${clock(it.prev.ms)}.`} Play it again for practice (it won't change your result), or come back tomorrow.`);
+    if (it.done) {
+      const r = it.result;
+      body += status(r.shown ? 'bad' : r.first ? 'good' : 'done', r.shown ? 'Here is the solution' : r.first ? 'Solved, first try' : 'Solved', `${r.shown ? 'Look back through it and see why each move works.' : r.first ? 'No wrong moves, no hints.' : `${r.tries} wrong move${r.tries === 1 ? '' : 's'}${r.hint ? ', one hint' : ''}.`} ${r.shown ? '' : `${clock(r.ms)}. `}A new puzzle tomorrow.`);
+    } else if (!it.prev || it.idx) {
+      body += status(flash === 'bad' ? 'bad' : flash === 'good' ? 'good' : 'ask', flash === 'bad' ? 'Not that one. Try again' : flash === 'good' ? 'Good. Keep going' : `${colorName(it.me)} to move`, 'Find the best move. Take your time: the clock is only for sharing.');
+    }
+    const actions = it.done || it.prev
+      ? `<div class="row dock-actions"><button class="btn primary" type="button" data-tk="daily-share">Share my result</button>${it.done ? '' : ''}</div>`
+      : `<div class="row dock-actions"><button class="btn ghost" type="button" data-tk="daily-hint" ${it.hint ? 'disabled' : ''}>Hint</button><button class="btn ghost" type="button" data-tk="daily-show">Show solution</button></div>`;
+    body += actions;
+    if (res) body += `<p class="tk-clock">Daily streak: <strong>${dailyStreak()}</strong> day${dailyStreak() === 1 ? '' : 's'}</p>`;
+    panel(`<p class="tk-clock">Puzzle ${esc(it.p.id)} · rated ${it.p.rating} · from the Lichess puzzle database</p>${body}`);
+    s.shareText = res ? dailyShareText(res, n) : '';
+  }
+
+  async function shareDaily() {
+    const text = s.shareText;
+    try {
+      if (navigator.share) { await navigator.share({ text }); return; }
+      await navigator.clipboard.writeText(text);
+      toast('Copied. Paste it to your mates.');
+    } catch (err) { if (!err || err.name !== 'AbortError') toast("Sharing isn't available here."); }
+  }
+
+  function showDaily() {
+    const it = s.item;
+    it.shown = true;
+    const step = () => {
+      if (!s || s.item !== it || it.done) return;
+      if (it.idx >= it.moves.length) { finishDaily(); return; }
+      const mv = it.c.move(uci(it.moves[it.idx]));
+      it.idx++;
+      boards[0].setGame(it.c, { from: mv.from, to: mv.to });
+      s.timer = setTimeout(step, 800);
+    };
+    it.busy = true;
+    step();
+  }
+
   // ------------------------------------------------------------ clicks
 
   app.addEventListener('click', (e) => {
@@ -910,6 +1339,26 @@ export function createThink(ctx) {
     }
     if (act === 'blind-hide' && s.kind === 'blind' && s.item.phase === 'look') return hideBlind();
     if (act === 'blind-ans' && s.kind === 'blind' && s.item.phase === 'ask') return blindAnswer(el.dataset.v);
+    if (act === 'scan-check' && s.kind === 'scan' && !s.item.checked) return checkScan();
+    if (act === 'theirplan' && s.kind === 'theirplan' && !s.answered) {
+      const i = Number(el.dataset.i);
+      const ok = s.item.opts[i].real;
+      s.answered = true;
+      s.tried++;
+      if (ok) s.right++;
+      score('theirplan', ok);
+      const o = s.item.opts[i];
+      if (!ok) boards[0].setArrows([{ from: o.m.from, to: o.m.to, kind: 'answer' }]);
+      playOn(4, () => theirPlanPanel(i));
+      return theirPlanPanel(i);
+    }
+    if (act === 'daily-hint' && s.kind === 'daily' && !s.item.done && !s.item.busy) {
+      s.item.hint = true;
+      boards[0].mark(s.item.moves[s.item.idx].slice(0, 2), 'hint');
+      return dailyPanel();
+    }
+    if (act === 'daily-show' && s.kind === 'daily' && !s.item.done) return showDaily();
+    if (act === 'daily-share' && s.kind === 'daily') return shareDaily();
     if (act === 'defend-show' && s.kind === 'defend' && !s.answered && !s.checking) return finishDefend({ ok: false, shown: true, v: s.item.s });
     if (act === 'count' && s.kind === 'count' && !s.answered && !s.item.playing) {
       const v = el.dataset.v;
