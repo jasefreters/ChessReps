@@ -1,0 +1,4 @@
+interface:
+  display_name: "Skill Doctor"
+  short_description: "Audit Agent Skills for quality and safety"
+  default_prompt: "Use $skill-doctor to audit this Agent Skill for structure, broken references, and security risks."
