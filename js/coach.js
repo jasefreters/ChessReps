@@ -21,6 +21,7 @@ export function createCoach(ctx) {
   const { app, getData, persist, toast, esc, plural, go } = ctx;
   let games = null; // this visit's loaded games (not saved)
   let busy = false;
+  let stopRequested = false;
 
   const coach = () => {
     const d = getData();
@@ -116,9 +117,20 @@ export function createCoach(ctx) {
     g.clocks = [...g.pgn.matchAll(/\[%clk (\d+):(\d+):([\d.]+)\]/g)].map((m) => Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]));
   }
 
-  async function analyseGames(list) {
+  /** Recent form first: the last two months when they hold 40+ games, otherwise the most recent 40+. */
+  function recentWindow(all) {
+    const cutoff = Date.now() - 61 * 864e5;
+    const recent = all.filter((g) => g.end >= cutoff);
+    if (recent.length >= 40) return { list: recent, label: 'the last two months', recent: true };
+    const n = Math.min(all.length, Math.max(40, recent.length));
+    return { list: all.slice(0, n), label: `your last ${n} games (fewer than 40 in the last two months)`, recent: false };
+  }
+
+  async function analyseGames(all) {
     const idx = await openingIndex();
-    for (const g of list) {
+    const win = recentWindow(all);
+    const list = win.list;
+    for (const g of all) {
       parseGame(g);
       let name = null;
       let key = '';
@@ -177,7 +189,16 @@ export function createCoach(ctx) {
     for (const g of list) (classes[g.timeClass] ||= []).push(g);
     const main = Object.entries(classes).sort((a, b) => b[1].length - a[1].length)[0];
 
+    // Losing with time to spare (live games with a clock): a sign of moving too fast at critical moments.
+    const lossClock = losses.map((g) => {
+      const base = Number(String(g.timeControl).split('+')[0]) || 0;
+      const mine = (g.clocks || []).filter((_, i) => (i % 2 === 0) === (g.color === 'w'));
+      return base && mine.length ? mine[mine.length - 1] / base : null;
+    }).filter((x) => x !== null).sort((a, b) => a - b);
+    const higher = list.filter((g) => g.oppRating && g.myRating && g.oppRating > g.myRating + 50);
+    const similar = list.filter((g) => g.oppRating && g.myRating && Math.abs(g.oppRating - g.myRating) <= 50);
     return {
+      window: win.label, recentWindow: win.recent, allGames: all.length,
       games: list.length,
       from: Math.min(...list.map((g) => g.end)),
       to: Math.max(...list.map((g) => g.end)),
@@ -192,6 +213,8 @@ export function createCoach(ctx) {
         slots: Object.fromEntries(Object.entries(slots).map(([k, v]) => [k, wdl(v)])),
         accuracy: acc.length ? acc.reduce((a, g) => a + g.accuracy, 0) / acc.length : null, accuracyGames: acc.length,
         shortLosses: losses.filter((g) => g.fullMoves <= 15).length,
+        lossClockShare: lossClock.length >= 8 ? lossClock[lossClock.length >> 1] : null,
+        vsHigher: wdl(higher), vsSimilar: wdl(similar),
       },
     };
   }
@@ -234,22 +257,31 @@ export function createCoach(ctx) {
     };
     const puz = (n) => ({ text: `Puzzles: ${n} at Level ${LEVELS.indexOf(lvl) + 1} · ${lvl.name}`, href: `#puzzles-${lvl.id}` });
     const mist = (n) => (mistakes ? { text: `Your mistakes: ${n} puzzles from your own games`, href: `#puzzles-set-${mistakes}` } : { text: 'Your mistakes: scan your games below to make puzzles from them', href: '#coach-mistakes' });
-    const play = (extra) => ({ text: `Play one ${report.analysis.mainClass === 'bullet' || report.analysis.mainClass === 'blitz' ? '15|10' : 'rapid'} game on chess.com${extra ? `, ${extra}` : ''}, then come back and look at the analysis`, href: 'https://www.chess.com/play/online' });
+    const slowBetter = report.ratings.Daily && (report.ratings.Rapid || report.ratings.Blitz) && report.ratings.Daily - (report.ratings.Rapid || report.ratings.Blitz) >= 150;
+    const longGame = slowBetter || report.analysis.mainClass === 'bullet' || report.analysis.mainClass === 'blitz' ? '15|10' : 'rapid';
+    const play = (extra) => ({ text: `Play one ${extra === 'longer' ? '30|0' : longGame} game on chess.com, then look at its analysis and add any blunder to your mistakes`, href: 'https://www.chess.com/play/online' });
     const habit = [];
     if (h.losses && h.timeLosses / h.losses >= 0.2) habit.push('In every game, keep at least a third of your clock by move 20');
     if (h.afterLoss.n >= 5 && h.afterLoss.score < h.afterWin.score - 0.1) habit.push('After a loss, take a 10-minute break before the next game');
     if (h.losses && h.lossPhase.opening / h.losses >= 0.35) habit.push('Before each move in the first 15 moves, check: is anything of mine undefended?');
+    const ms = c.mistakeStats;
+    if (ms && ms.total) {
+      const top = Object.entries(ms.kinds).sort((x, y) => y[1] - x[1])[0][0];
+      if (/piece/.test(top)) habit.unshift('Before every move, ask "what does this leave undefended?" and check every capture your opponent will have');
+      else if (/winning material/.test(top)) habit.unshift("Before every move, look for your opponent's undefended pieces first");
+    }
     const hab = habit.length ? { text: `Habit: ${habit[0]}`, href: null } : null;
+    const convert = ms && ms.winning >= 4 && ms.thrown / ms.winning >= 0.2;
     const days = [
       [opTask(weak[0]), puz(10)],
       [mist(5), puz(10)],
       [opTask(weak[1] || weak[0]), puz(5)],
-      [puz(15), play(hab ? habit[0].toLowerCase() : '')],
+      [puz(15), play('')],
       [mist(5), opTask(weak[2] || weak[0])],
-      [play('longer time control'), puz(10)],
+      [play('longer'), convert ? { text: 'Converting: solve 3 puzzles, then use Play on to win the position against Stockfish', href: `#puzzles-${lvl.id}` } : puz(10)],
       [{ text: 'Openings: review whatever is due', href: '#train-all' }, { text: 'Rest, or replay a puzzle set you found hard', href: '#tactics' }],
     ];
-    if (hab) days.forEach((d) => d.push(hab));
+    days.focus = hab ? habit[0] : null;
     return days;
   }
 
@@ -275,9 +307,24 @@ export function createCoach(ctx) {
 
   const val = (r) => (r.mate !== null && r.mate !== undefined ? (r.mate > 0 ? 1500 : -1500) : Math.max(-1500, Math.min(1500, r.cp || 0)));
 
+  /** What kind of mistake: the opponent's best reply and your missed best move tell most of the story. */
+  function classifyMistake(fenBefore, fenAfter, played, evBefore, evAfter) {
+    const mv = (fen, u) => { try { return new Chess(fen).move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); } catch { return null; } };
+    const reply = evAfter && evAfter.pv && evAfter.pv[0] ? mv(fenAfter, evAfter.pv[0]) : null;
+    const best = evBefore && evBefore.pv && evBefore.pv[0] ? mv(fenBefore, evBefore.pv[0]) : null;
+    if (evAfter && evAfter.mate > 0) return 'allowed a mating attack';
+    if (evBefore && evBefore.mate > 0) return 'missed a mate';
+    if (reply && reply.captured && reply.to === played.slice(2, 4)) return 'moved a piece where it could be taken';
+    if (reply && reply.captured) return 'left a piece undefended';
+    if (best && best.captured && 'nbrq'.includes(best.captured)) return 'missed winning material';
+    if (reply && reply.san.includes('+')) return "missed the opponent's check or attack";
+    return 'missed a stronger plan';
+  }
+
   async function scanMistakes(list, progress) {
     const c = coach();
     const found = [];
+    const stats = { kinds: {}, phases: {}, total: 0, games: list.length, winning: 0, thrown: 0 };
     for (let gi = 0; gi < list.length; gi++) {
       const g = list[gi];
       parseGame(g);
@@ -293,25 +340,35 @@ export function createCoach(ctx) {
       fens.push(board.fen());
       const start = Math.min(8, fens.length);
       for (let i = start; i < fens.length; i++) {
-        progress(`Checking game ${gi + 1} of ${list.length} · move ${Math.ceil(i / 2)}`);
+        if (stopRequested) break;
+        progress(`Checking game ${gi + 1} of ${list.length} · move ${Math.ceil(i / 2)}`, (gi + (i / fens.length)) / list.length);
         if (new Chess(fens[i]).isGameOver()) { evals[i] = null; continue; }
         evals[i] = await analyse(fens[i], { depth: 12, movetime: 120 });
       }
+      if (stopRequested) { stats.games = gi; break; }
+      let best = -Infinity;
+      for (let i = start; i < fens.length; i++) if (evals[i] && (i % 2 === 0) === (g.color === 'w')) best = Math.max(best, val(evals[i]));
+      if (best >= 300) { stats.winning++; if (g.result !== 'W') stats.thrown++; }
       for (let i = start; i < fens.length - 1; i++) {
         const myTurn = (i % 2 === 0) === (g.color === 'w');
         if (!myTurn || !evals[i]) continue;
         const before = val(evals[i]);
         const after = evals[i + 1] ? -val(evals[i + 1]) : (new Chess(fens[i + 1]).isCheckmate() ? 1500 : 0);
         if (before - after < 200 || before < -200 || after >= 300) continue;
-        const best = evals[i].pv && evals[i].pv[0];
-        if (!best || best === ucis[i]) continue;
+        const bestMove = evals[i].pv && evals[i].pv[0];
+        if (!bestMove || bestMove === ucis[i]) continue;
         // The solution: the engine's best move, or the whole mating line when there is one (up to 7 plies).
-        let line = [best];
+        let line = [bestMove];
         if (evals[i].mate > 0) line = evals[i].pv.slice(0, Math.min(7, evals[i].mate * 2 - 1));
         const test = new Chess(fens[i]);
         try { for (const u of line) test.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); } catch { continue; }
+        const kind = classifyMistake(fens[i], fens[i + 1], ucis[i], evals[i], evals[i + 1]);
+        stats.kinds[kind] = (stats.kinds[kind] || 0) + 1;
+        const phase = i < 24 ? 'opening' : i < 60 ? 'middlegame' : 'endgame';
+        stats.phases[phase] = (stats.phases[phase] || 0) + 1;
+        stats.total++;
         const playedSan = g.moves[i];
-        const bestSan = new Chess(fens[i]).move({ from: best.slice(0, 2), to: best.slice(2, 4), promotion: best[4] }).san;
+        const bestSan = new Chess(fens[i]).move({ from: bestMove.slice(0, 2), to: bestMove.slice(2, 4), promotion: bestMove[4] }).san;
         const fmt = (v) => (Math.abs(v) >= 1500 ? (v > 0 ? 'winning' : 'losing') : `${v > 0 ? '+' : ''}${(v / 100).toFixed(1)}`);
         found.push({
           id: `my-${Math.random().toString(36).slice(2, 10)}`,
@@ -324,6 +381,7 @@ export function createCoach(ctx) {
         });
       }
     }
+    c.mistakeStats = stats;
     return found;
   }
 
@@ -453,7 +511,7 @@ export function createCoach(ctx) {
       if (h.timeTrouble && h.timeTrouble / h.losses >= 0.25) findings.push({ tone: 'bad', title: `You were short of time in ${pct(h.timeTrouble / h.losses)} of losses`, text: 'Spend less time on the opening moves you know; save it for the critical middlegame moments.' });
       const ph = Object.entries(h.lossPhase).sort((x, y) => y[1] - x[1])[0];
       findings.push({ tone: ph[0] === 'opening' ? 'bad' : 'ask', title: `Most losses end in the ${ph[0]} (${pct(ph[1] / h.losses)})`, text: ph[0] === 'opening' ? 'Losing early usually means a missed tactic or an undefended piece: your opening study and Level puzzles target this.' : ph[0] === 'middlegame' ? 'Tactics decide most middlegames: daily puzzles and your own mistakes are the best fix.' : 'Practise converting: use Play on after puzzles to finish positions against Stockfish.' });
-      if (h.shortLosses >= 3) findings.push({ tone: 'bad', title: `${plural(h.shortLosses, 'loss')} in 15 moves or fewer`, text: 'Quick losses come from opening traps and hanging pieces. Check every capture and check your opponent has before each move.' });
+      if (h.shortLosses >= 3) findings.push({ tone: 'bad', title: `${h.shortLosses} ${h.shortLosses === 1 ? 'loss' : 'losses'} in 15 moves or fewer`, text: 'Quick losses come from opening traps and hanging pieces. Check every capture and check your opponent has before each move.' });
     }
     if (h.afterLoss.n >= 5 && h.afterWin.n >= 5) {
       const diff = h.afterWin.score - h.afterLoss.score;
@@ -465,6 +523,17 @@ export function createCoach(ctx) {
       const worse = a.white.score < a.black.score ? 'White' : 'Black';
       findings.push({ tone: 'ask', title: `You score ${pct(Math.min(a.white.score, a.black.score))} with ${worse}`, text: `Compared with ${pct(Math.max(a.white.score, a.black.score))} with the other colour, so your ${worse} openings are the place to start.` });
     }
+    if (h.lossClockShare !== null && h.lossClockShare !== undefined && h.lossClockShare >= 0.2) findings.push({ tone: 'bad', title: `You lose with time to spare: ${pct(h.lossClockShare)} of your clock left in a typical loss`, text: 'The losses are not about time pressure. Slow down when the position gets sharp: before each move, check every check, capture and threat for both sides.' });
+    if (h.vsHigher && h.vsHigher.n >= 5 && h.vsSimilar && h.vsSimilar.n >= 10 && h.vsHigher.score < h.vsSimilar.score - 0.15) findings.push({ tone: 'ask', title: `You score ${pct(h.vsHigher.score)} against higher-rated players`, text: `Compared with ${pct(h.vsSimilar.score)} against players near your rating. Stronger players punish loose pieces: your mistakes puzzles are the fastest way to close that gap.` });
+    if (c.mistakeStats && c.mistakeStats.total) {
+      const ms = c.mistakeStats;
+      const top = Object.entries(ms.kinds).sort((x, y) => y[1] - x[1]);
+      findings.push({ tone: 'bad', title: `Your most common mistake: ${top[0][0]} (${pct(top[0][1] / ms.total)})`, text: `From ${plural(ms.games, 'game')} scanned: ${top.slice(0, 4).map(([k, n]) => `${k} ${n}`).join(', ')}. Mistakes by phase: opening ${ms.phases.opening || 0}, middlegame ${ms.phases.middlegame || 0}, endgame ${ms.phases.endgame || 0}.` });
+    }
+    if (c.mistakeStats && c.mistakeStats.winning >= 4 && c.mistakeStats.thrown / c.mistakeStats.winning >= 0.2) findings.push({ tone: 'bad', title: `You let ${c.mistakeStats.thrown} of ${c.mistakeStats.winning} winning positions slip`, text: 'Games where you were clearly winning (+3 or better) but did not win. When ahead: trade pieces, keep everything defended and stop looking for brilliancies. Practise with Play on after puzzles.' });
+    const dailyR = rep.ratings.Daily;
+    const liveR = rep.ratings.Rapid || rep.ratings.Blitz;
+    if (dailyR && liveR && dailyR - liveR >= 150) findings.push({ tone: 'good', title: `You play ${dailyR - liveR} points stronger with time to think (Daily ${dailyR} vs ${rep.ratings.Rapid ? 'Rapid' : 'Blitz'} ${liveR})`, text: 'Your chess is better than your live rating. Choose longer games (15|10 or 30|0) and use your clock: in sharp positions, take 30 seconds to check what every move leaves undefended.' });
     if (h.accuracy !== null) findings.push({ tone: 'ask', title: `Average accuracy ${h.accuracy.toFixed(1)}%`, text: `From the ${plural(h.accuracyGames, 'game')} chess.com analysed. Raising this is mostly about fewer blunders, which the mistakes scan targets.` });
 
     const openingTable = (col) => {
@@ -493,7 +562,7 @@ export function createCoach(ctx) {
         <div>
           <p class="eyebrow">My Coach</p>
           <h1 class="panel-title">${rep.title ? `<span class="title-badge">${esc(rep.title)}</span> ` : ''}${esc(c.username)}</h1>
-          <p class="meta"><span>${plural(a.games, 'game')} analysed</span><span>${new Date(a.from).toLocaleDateString()} – ${new Date(a.to).toLocaleDateString()}</span><span>Updated ${new Date(rep.at).toLocaleDateString()}</span></p>
+          <p class="meta"><span>Based on ${esc(a.window || 'your recent games')} (${plural(a.games, 'game')})</span><span>${new Date(a.from).toLocaleDateString()} – ${new Date(a.to).toLocaleDateString()}</span><span>Updated ${new Date(rep.at).toLocaleDateString()}</span></p>
         </div>
       </div>
       <div class="row">
@@ -508,6 +577,7 @@ export function createCoach(ctx) {
 
       <div class="section-head" id="coach-plan"><h2 class="section-title">This week's plan</h2>
         <p class="hint">Puzzles at Level ${LEVELS.indexOf(lvl) + 1} · ${lvl.name}, your weakest openings, and your own mistakes. Tick tasks as you go${streak ? ` · <strong>${plural(streak, 'day')} in a row</strong>` : ''}.</p></div>
+      ${plan.focus ? `<div class="status tone-ask focus"><p class="status-title">This week's focus</p><p class="status-text">${esc(plan.focus)}. Do it in every game.</p></div>` : ''}
       <ol class="plan">${plan.map((tasks, i) => `
         <li class="plan-day ${i === today ? 'today' : ''} ${tasks.every((_, t) => done[`${i}-${t}`]) ? 'complete' : ''}">
           <p class="plan-name">${DAY_NAMES[i]}${i === today ? ' · today' : ''}</p>
@@ -528,9 +598,12 @@ export function createCoach(ctx) {
       <div class="card coach-scan">
         <div class="row">
           <label for="scan-n">Games to check</label>
-          <select id="scan-n" class="scan-n"><option value="5">5 most recent</option><option value="10" selected>10 most recent</option><option value="20">20 most recent</option><option value="losses">10 most recent losses</option></select>
+          <select id="scan-n" class="scan-n"><option value="60" selected>60 most recent (most reliable)</option><option value="40">40 most recent</option><option value="20">20 most recent (quick look)</option><option value="losses">20 most recent losses</option></select>
           <button class="btn primary" type="button" data-coach="scan">Find my mistakes</button>
+          <button class="btn ghost" type="button" data-coach="stop-scan" hidden>Stop and keep results</button>
         </div>
+        <p class="hint">40–60 games give reliable mistake patterns. A full scan can take 10–20 minutes on a phone; keep this page open (you can stop at any time and keep what's been found).</p>
+        <progress id="scan-progress" max="1" value="0" hidden></progress>
         ${c.mistakesSet ? `<p><a class="btn" href="#puzzles-set-${esc(c.mistakesSet)}">Practise my mistakes (${getData().myPuzzles.filter((p) => p.setId === c.mistakesSet).length})</a></p>` : ''}
         <p class="form-msg" id="scan-msg" role="status"></p>
       </div>
@@ -589,6 +662,7 @@ export function createCoach(ctx) {
       } catch (err) { toast(err.message); el.disabled = false; }
       return;
     }
+    if (act === 'stop-scan') { stopRequested = true; el.disabled = true; return; }
     if (act === 'scan') {
       if (busy) return;
       const msg = document.getElementById('scan-msg');
@@ -601,8 +675,21 @@ export function createCoach(ctx) {
           ({ games } = await loadChessCom(c.username, (t) => { msg.textContent = t; }));
         }
         const choice = document.getElementById('scan-n').value;
-        const pick = choice === 'losses' ? games.filter((g) => g.result === 'L').slice(0, 10) : games.slice(0, Number(choice));
-        const found = await scanMistakes(pick, (t) => { msg.textContent = t; });
+        const pick = choice === 'losses' ? games.filter((g) => g.result === 'L').slice(0, 20) : games.slice(0, Number(choice));
+        stopRequested = false;
+        const bar = document.getElementById('scan-progress');
+        const stopBtn = app.querySelector('[data-coach="stop-scan"]');
+        if (bar) bar.hidden = false;
+        if (stopBtn) stopBtn.hidden = false;
+        const t0 = Date.now();
+        const found = await scanMistakes(pick, (t, frac) => {
+          msg.textContent = t;
+          if (bar && frac !== undefined) {
+            bar.value = frac;
+            const left = frac > 0.02 ? Math.round(((Date.now() - t0) / frac) * (1 - frac) / 60000) : null;
+            if (left !== null) msg.textContent = `${t} · about ${left < 1 ? 'less than a minute' : plural(left, 'minute')} left`;
+          }
+        });
         const data = getData();
         const setId = `mistakes-${c.username.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
         const have = new Set(data.myPuzzles.filter((p) => p.setId === setId).map((p) => `${p.fen}|${p.line[0]}`));
@@ -613,7 +700,7 @@ export function createCoach(ctx) {
         busy = false;
         renderReport();
         const m2 = document.getElementById('scan-msg');
-        if (m2) m2.textContent = `Found ${plural(found.length, 'mistake')} in ${plural(pick.length, 'game')}; ${plural(added, 'new puzzle')} added.`;
+        if (m2) m2.textContent = `Found ${plural(found.length, 'mistake')} in ${plural(c.mistakeStats.games, 'game')}; ${plural(added, 'new puzzle')} added.${stopRequested ? ' (Stopped early.)' : ''}`;
         document.getElementById('coach-mistakes')?.scrollIntoView({ block: 'start' });
       } catch (err) {
         busy = false;
