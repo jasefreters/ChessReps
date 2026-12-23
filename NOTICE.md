@@ -13,7 +13,8 @@ basis, without warranties or conditions of any kind.
 ## chess.js
 
 Move generation and validation use chess.js (https://github.com/jhlywa/chess.js),
-loaded at runtime from jsDelivr. Copyright (c) Jeff Hlywa. BSD 2-Clause licence.
+kept unmodified in `js/vendor/`. Copyright (c) Jeff Hlywa. BSD 2-Clause licence
+(in that file).
 
 ## Opening names
 

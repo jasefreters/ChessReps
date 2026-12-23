@@ -3,7 +3,7 @@ import { Board } from './board.js';
 import * as R from './repertoire.js';
 import { importPgn, exportPgn } from './pgn.js';
 import { schedule, introduce, dayKey, startOfDay, DAY, MINUTE } from './srs.js';
-import { loadData, saveData, defaultData, normalize } from './store.js';
+import { loadData, saveData, defaultData, normalize, backupDue, backupAsked } from './store.js';
 import { SAMPLES } from './samples.js';
 import { loadOpenings, searchOpenings, numbered, guessColor } from './library.js';
 import { isDue } from './srs.js';
@@ -207,6 +207,11 @@ function renderHome() {
       </div>
       <button class="btn primary big" type="button" data-act="train-all" ${due + newReady > 0 ? '' : 'disabled'}>Start training</button>
     </div>
+    ${backupDue(data, now) ? `
+    <div class="card backup-ask">
+      <p>You haven't backed up for a month. Your openings and progress are saved only in this browser.</p>
+      <div class="row"><button class="btn" type="button" data-act="backup">Download backup</button><button class="btn ghost" type="button" data-act="backup-later">Not now</button></div>
+    </div>` : ''}
 
     <h2 class="section-title">Repertoires</h2>
     ${rows.length ? `<ul class="rep-list">${rows.map(repRow).join('')}</ul>` : '<p class="empty">No repertoires yet.</p>'}
@@ -970,10 +975,16 @@ const actions = {
     if (rep) toast(`Deleted ${rep.name}`);
   },
   cancel: () => { ui.pendingDelete = null; ui.pendingRestore = null; renderHome(); },
-  backup: () => download(`book-moves-backup-${dayKey(Date.now())}.json`, JSON.stringify(data, null, 1), 'application/json'),
+  backup: () => {
+    download(`book-moves-backup-${dayKey(Date.now())}.json`, JSON.stringify(data, null, 1), 'application/json');
+    backupAsked();
+    document.querySelector('.backup-ask')?.remove();
+  },
+  'backup-later': () => { backupAsked(); document.querySelector('.backup-ask')?.remove(); },
   restore: () => {
     data = ui.pendingRestore;
     ui.pendingRestore = null;
+    backupAsked();
     persist();
     renderHome();
     toast('Backup restored');

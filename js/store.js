@@ -37,13 +37,31 @@ export function normalize(d) {
 }
 
 export function loadData() {
+  let raw = null;
   try {
-    const raw = localStorage.getItem(KEY);
+    raw = localStorage.getItem(KEY);
     if (!raw) return null;
     return normalize(JSON.parse(raw));
   } catch {
+    // The page starts fresh and will save over KEY, so keep what couldn't be read: it may be repairable.
+    try { if (raw) localStorage.setItem(`${KEY}:unreadable`, raw); } catch { /* storage full or blocked */ }
     return null;
   }
+}
+
+const BACKUP_KEY = `${KEY}:backup-asked`;
+const BACKUP_EVERY = 30 * 86400000;
+
+/** Has it been 30 days since the last backup, "Not now", or (if neither) the first repertoire? */
+export function backupDue(data, now = Date.now()) {
+  let since = 0;
+  try { since = Number(localStorage.getItem(BACKUP_KEY)) || 0; } catch { return false; }
+  if (!since) since = Math.min(...data.repertoires.map((r) => r.created || now), now);
+  return data.repertoires.length > 0 && now - since >= BACKUP_EVERY;
+}
+
+export function backupAsked(now = Date.now()) {
+  try { localStorage.setItem(BACKUP_KEY, String(now)); } catch { /* storage full or blocked */ }
 }
 
 export function saveData(data) {
