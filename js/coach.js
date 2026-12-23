@@ -80,7 +80,7 @@ export function createCoach(ctx) {
       const color = white === me ? 'w' : black === me ? 'b' : null;
       if (!color || /\[(SetUp|FEN)\s/.test(chunk)) continue;
       const res = tag('Result');
-      const result = res === '1/2-1/2' ? 'D' : (res === '1-0') === (color === 'w') ? 'W' : res === '*' ? null : 'L';
+      const result = res === '1/2-1/2' ? 'D' : res === '1-0' || res === '0-1' ? ((res === '1-0') === (color === 'w') ? 'W' : 'L') : null; // unfinished games are skipped
       if (!result) continue;
       const tc = tag('TimeControl');
       const base = Number(tc.split('+')[0]) || 0;
@@ -560,8 +560,21 @@ export function createCoach(ctx) {
           <input id="coach-user" name="user" required maxlength="40" value="${esc(c.username || '')}" placeholder="e.g. your chess.com username">
         </div>
         <div class="row"><button class="btn primary" type="submit" ${busy ? 'disabled' : ''}>Build my plan</button></div>
-        <p class="hint">Not on chess.com? Upload a PGN file of your games instead (from Lichess or anywhere). Put your username in the box first, so My Coach knows which side was you.</p>
-        <label class="btn ghost file-btn">Upload a PGN file<input type="file" id="coach-pgn" accept=".pgn,.txt" hidden></label>
+        <p class="hint">Not on chess.com, or rather use a file? Upload one of these instead.</p>
+        <div class="upload-options">
+          <div class="upload-option">
+            <p><strong>Your games (PGN file)</strong></p>
+            <p class="hint">Download from Lichess (Profile, Export games) or chess.com (Archive, Download), or type in games from club or school with the template. Put your name in the box above first, so My Coach knows which side was you.</p>
+            <div class="row"><label class="btn file-btn">Upload games<input type="file" id="coach-pgn" accept=".pgn,.txt" hidden></label>
+              <button class="btn ghost" type="button" data-coach="tpl-pgn">Download game template</button></div>
+          </div>
+          <div class="upload-option">
+            <p><strong>Your stats (spreadsheet)</strong></p>
+            <p class="hint">Fill in your rating, results with each opening, and the weaknesses and habits that fit you. It opens in Excel or Google Sheets; save it as CSV and upload it.</p>
+            <div class="row"><label class="btn file-btn">Upload stats<input type="file" id="coach-csv" accept=".csv,.txt" hidden></label>
+              <button class="btn ghost" type="button" data-coach="tpl-csv">Download stats template</button></div>
+          </div>
+        </div>
         <p class="form-msg" id="coach-msg" role="status">${esc(error)}</p>
       </form>
       ${claudeHtml(c.username)}
@@ -606,6 +619,154 @@ Keep it in plain words and only use figures from my games.`;
         <div class="row"><button class="btn primary" type="button" data-coach="copy-prompt">Copy prompt</button></div>
         <p class="hint">Your games go to Claude, not to this site. Book Moves doesn't see or keep them.</p>
       </details>`;
+  }
+
+  // ------------------------------------------------------------ fill-in templates
+
+  function download(name, text, type) {
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
+  function gameTemplate() {
+    return `{ Book Moves game template.
+  Copy one game block (from [Event to the result at the end) for each game you played.
+  - Put YOUR NAME exactly as you type it on the Coach page in White or Black.
+  - Result: 1-0 if White won, 0-1 if Black won, 1/2-1/2 for a draw.
+  - TimeControl is in seconds: 600 = 10 minutes, 600+5 = 10 minutes plus 5 seconds a move. Leave "-" if it had no clock.
+  - Elo is optional: the players' ratings, if they have them.
+  - Moves: 1. e4 c5 2. Nf3 ... in normal chess notation, ending with the result again.
+  - The two games below are examples: change them to your own games or delete them.
+  Save the file (keep the .pgn ending) and upload it on the Coach page. }
+
+[Event "Club night"]
+[Date "2026.12.01"]
+[White "YourName"]
+[Black "Opponent"]
+[Result "1-0"]
+[TimeControl "600+5"]
+[WhiteElo "900"]
+[BlackElo "950"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d3 d6 6. O-O O-O 7. Re1 a6 8. Bb3 Ba7 9. h3 h6 10. Nbd2 Re8 1-0
+
+[Event "Club night"]
+[Date "2026.12.08"]
+[White "Opponent"]
+[Black "YourName"]
+[Result "0-1"]
+[TimeControl "600+5"]
+
+1. d4 d5 2. c4 c6 3. Nf3 Nf6 4. Nc3 dxc4 5. a4 Bf5 6. e3 e6 7. Bxc4 Bb4 8. O-O O-O 0-1
+`;
+  }
+
+  const csvCell = (v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+
+  function statsTemplate() {
+    const rows = [
+      ['type', 'name', 'colour', 'wins', 'draws', 'losses', 'answer'],
+      ['note', 'Fill in the blank cells. Leave anything you do not know blank. Save as CSV and upload it on the Coach page.', '', '', '', '', ''],
+      ['player', 'Your name', '', '', '', '', ''],
+      ['note', 'Ratings: from your chess.com or Lichess profile. Put the number in the answer column.', '', '', '', '', ''],
+      ...['Rapid', 'Blitz', 'Bullet', 'Daily', 'Puzzles'].map((k) => ['rating', k, '', '', '', '', '']),
+      ['time control', 'The one you play most (e.g. 10|5)', '', '', '', '', ''],
+      ['note', 'Openings: chess.com Stats, Openings (or Lichess Insights). One opening per row: its name, White or Black, and your wins, draws and losses. Example: Caro-Kann Defense | White | 3 | 0 | 5', '', '', '', '', ''],
+      ...Array.from({ length: 8 }, () => ['opening', '', '', '', '', '', '']),
+      ['note', 'Weaknesses: put yes in the answer column for up to 3 that fit you.', '', '', '', '', ''],
+      ...Object.values(THEMES).map((t) => ['weakness', t.name, '', '', '', '', '']),
+      ['note', 'Habits: put yes for any that fit you.', '', '', '', '', ''],
+      ...Object.values(HABITS).map((h) => ['habit', h.name, '', '', '', '', '']),
+    ];
+    return rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
+  }
+
+  function parseCsv(text) {
+    const rows = [];
+    let row = [];
+    let cell = '';
+    let quoted = false;
+    const src = text.replace(/^\uFEFF/, '');
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i];
+      if (quoted) {
+        if (ch === '"' && src[i + 1] === '"') { cell += '"'; i++; } else if (ch === '"') quoted = false; else cell += ch;
+      } else if (ch === '"') quoted = true;
+      else if (ch === ',' || ch === ';' || ch === '\t') { row.push(cell); cell = ''; } else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && src[i + 1] === '\n') i++;
+        row.push(cell); rows.push(row); row = []; cell = '';
+      } else cell += ch;
+    }
+    if (cell || row.length) { row.push(cell); rows.push(row); }
+    return rows.map((r) => r.map((c) => c.trim()));
+  }
+
+  /** Turn a filled-in stats template into a manual plan: level from rating, the weakest openings, ticked weaknesses and habits. */
+  async function fromStatsFile(text) {
+    const rows = parseCsv(text);
+    const head = rows.findIndex((r) => r[0] && r[0].toLowerCase() === 'type');
+    if (head < 0) throw new Error("That doesn't look like the stats template. Download the template, fill it in and save it as CSV.");
+    const col = Object.fromEntries(rows[head].map((h, i) => [h.toLowerCase(), i]));
+    const get = (r, k) => (col[k] !== undefined ? r[col[k]] || '' : '');
+    const yes = (v) => /^(y|yes|x|✓|✔|1|true|tick)$/i.test(v);
+    const num = (v) => Number(String(v).replace(/[^0-9.]/g, '')) || 0;
+    let families = [];
+    try { families = [...new Set((await loadOpenings()).map((o) => o.name.split(':')[0]))]; } catch { /* matched as typed */ }
+    // Ignore case, apostrophes, hyphens and spaces: "kings gambit" finds "King's Gambit".
+    const plain = (x) => x.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const matchFamily = (typed) => {
+      const t = plain(typed);
+      if (!t) return null;
+      return families.find((f) => plain(f) === t) || families.find((f) => plain(f).startsWith(t)) || families.find((f) => plain(f).includes(t)) || (families.length ? null : typed);
+    };
+    const ratings = {};
+    const openings = [];
+    const unknown = [];
+    const themes = [];
+    const habits = [];
+    let player = '';
+    let playName = '';
+    for (const r of rows.slice(head + 1)) {
+      const type = get(r, 'type').toLowerCase();
+      const name = get(r, 'name');
+      const answer = get(r, 'answer');
+      if (type === 'player' && name && name !== 'Your name') player = name;
+      else if (type === 'rating' && num(answer)) ratings[name] = num(answer);
+      else if (type === 'time control' && answer) playName = answer;
+      else if (type === 'opening' && name) {
+        const w = num(get(r, 'wins')); const d = num(get(r, 'draws')); const l = num(get(r, 'losses'));
+        const family = matchFamily(name);
+        if (!family) { unknown.push(name); continue; }
+        if (w + d + l) openings.push({ family, color: /^b/i.test(get(r, 'colour')) ? 'b' : 'w', n: w + d + l, score: (w + d / 2) / (w + d + l) });
+      } else if (type === 'weakness' && yes(answer)) {
+        const id = Object.keys(THEMES).find((k) => THEMES[k].name.toLowerCase() === name.toLowerCase());
+        if (id && themes.length < 3) themes.push(id);
+      } else if (type === 'habit' && yes(answer)) {
+        const id = Object.keys(HABITS).find((k) => HABITS[k].name.toLowerCase() === name.toLowerCase());
+        if (id) habits.push(id);
+      }
+    }
+    const rating = ratings.Rapid || ratings.Blitz || ratings.Daily || ratings.Bullet || 0;
+    const weak = openings.filter((o) => o.n >= 3 && o.score < 0.5).sort((a, b) => a.score - b.score || b.n - a.n).slice(0, 3);
+    const notes = [];
+    notes.push(rating ? `Level from your rating of ${rating}` : 'No rating found, so Level 2 for now');
+    notes.push(weak.length ? `weakest openings: ${weak.map((o) => `${o.family} as ${o.color === 'w' ? 'White' : 'Black'} (${Math.round(o.score * 100)}% from ${o.n} games)`).join(', ')}` : openings.length ? 'no opening below 50% with 3 or more games' : 'no opening results filled in');
+    if (unknown.length) notes.push(`not in the opening library: ${unknown.join(', ')}`);
+    return {
+      player,
+      manual: {
+        level: rating ? (LEVELS.find((l) => rating <= l.hi) || LEVELS[4]).id : 'l2',
+        themes, openings: weak.map(({ family, color }) => ({ family, color })), habits,
+        playName: playName || 'rapid', at: Date.now(), source: 'stats', ratings,
+        note: `From your stats file: ${notes.join('; ')}.`,
+      },
+    };
   }
 
   // ------------------------------------------------------------ manual plan
@@ -673,6 +834,7 @@ Keep it in plain words and only use figures from my games.`;
         <button class="btn" type="button" data-coach="manual-form" data-edit="1">Change my choices</button>
         ${c.report ? '<button class="btn ghost" type="button" data-coach="use-report">Switch to my chess.com plan</button>' : '<button class="btn ghost" type="button" data-coach="change">Use a chess.com username instead</button>'}
       </div>
+      ${m.note ? `<p class="hint">${esc(m.note)} Change my choices to adjust.</p>` : ''}
       ${planHtml(plan, true, inp.lvl)}
       <div class="section-head" id="coach-openings"><h2 class="section-title">Openings</h2>
         <p class="hint">Build repertoire creates a training repertoire from the Lichess opening library: one move for you in each position, every reply your opponent might try.</p></div>
@@ -871,7 +1033,7 @@ Keep it in plain words and only use figures from my games.`;
         openings.push({ color: f.get(`op-color-${i}`) === 'b' ? 'b' : 'w', family });
       }
       const c = coach();
-      c.manual = { level: String(f.get('level')), themes, openings, habits: f.getAll('habit'), playName: String(f.get('play') || '').trim() || 'rapid', at: Date.now() };
+      c.manual = { level: String(f.get('level')), themes, openings, habits: f.getAll('habit'), playName: String(f.get('play') || '').trim() || 'rapid', at: Date.now(), ratings: (c.manual || {}).ratings };
       c.mode = 'manual';
       persist();
       render();
@@ -885,6 +1047,20 @@ Keep it in plain words and only use figures from my games.`;
   });
 
   app.addEventListener('change', (e) => {
+    if (e.target.id === 'coach-csv' && e.target.files && e.target.files[0]) {
+      const f = e.target.files[0];
+      e.target.value = '';
+      f.text().then(fromStatsFile).then(({ player, manual }) => {
+        const c = coach();
+        if (player) c.username = c.username || player;
+        c.manual = manual;
+        c.mode = 'manual';
+        persist();
+        render();
+        window.scrollTo(0, 0);
+      }).catch((err) => renderStart(err.message || "That file couldn't be read."));
+      return;
+    }
     if (e.target.id === 'coach-pgn' && e.target.files && e.target.files[0]) {
       const username = (document.getElementById('coach-user').value || '').trim();
       const f = e.target.files[0];
@@ -911,6 +1087,8 @@ Keep it in plain words and only use figures from my games.`;
     if (act === 'change') { c.report = null; c.mode = null; persist(); renderStart(); return; }
     if (act === 'manual-form') { if (c.manual && c.mode !== 'manual' && el.dataset.edit !== '1') { c.mode = 'manual'; persist(); render(); } else renderManualForm(); return; }
     if (act === 'manual-cancel') { render(); return; }
+    if (act === 'tpl-pgn') { download('book-moves-games-template.pgn', gameTemplate(), 'application/x-chess-pgn'); return; }
+    if (act === 'tpl-csv') { download('book-moves-stats-template.csv', `\uFEFF${statsTemplate()}`, 'text/csv'); return; }
     if (act === 'use-report') { c.mode = null; persist(); render(); return; }
     if (act === 'copy-prompt') {
       const box = document.getElementById('claude-prompt');

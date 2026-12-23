@@ -45,7 +45,10 @@ you miss come back sooner.
   My Coach also has a prompt to copy into Claude for a deeper written
   analysis of your games, and a "Set up my plan myself" form (level,
   weaknesses, openings, habits) for people without chess.com or who already
-  know what to work on.
+  know what to work on. Two fill-in templates sit by the upload buttons: a
+  PGN game template (for typing in club or school games) and a stats
+  spreadsheet (CSV) that turns your rating, opening results, weaknesses and
+  habits into a plan.
 - **Drills** (Tactics page): Line spotter (tap every pinned piece against a
   shrinking clock), Fork finder (tap every square with a safe fork), Win it
   from here (convert a winning position against Stockfish, from your own

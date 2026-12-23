@@ -926,3 +926,6 @@ select { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-r
 .manual-op { flex-wrap: nowrap; }
 .manual-op input { flex: 1; min-width: 0; }
 button.back.linklike { background: none; border: 0; padding: 0; cursor: pointer; font: inherit; color: var(--accent); }
+.upload-options { display: grid; gap: 12px; }
+.upload-option { border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 6px; }
+.upload-option p { margin: 0; }
