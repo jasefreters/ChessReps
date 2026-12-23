@@ -8,7 +8,8 @@ import { PIECES } from './pieces.js';
 import { play } from './sound.js';
 import { readDocx, findPuzzles } from './docimport.js';
 import { analyse, stop as stopEngine, whiteScore } from './engine.js';
-import { logActivity } from './activity.js';
+import { logActivity, activityOn } from './activity.js';
+import { dayKey } from './srs.js';
 
 let setsPromise = null;
 function loadSets() {
@@ -602,6 +603,32 @@ export function createTactics(ctx) {
     bottom.innerHTML = row(them, diff);
   }
 
+  /** Today's Coach goal for this set, if the plan has one: { have, need }. */
+  function planGoal() {
+    const data = getData();
+    const g = data.coach && data.coach.todayGoals;
+    const today = dayKey(Date.now());
+    const key = `puzzles:${s.setId}`;
+    if (!g || g.date !== today || !g.goals || !g.goals[key]) return null;
+    return { have: activityOn(data, today)[key] || 0, need: g.goals[key] };
+  }
+
+  /** After a puzzle: one big Next button (or Back to My Coach once today's goal is met), the rest small. */
+  function doneActions() {
+    const n = s.puzzles.length;
+    const g = planGoal();
+    const met = g && g.have >= g.need;
+    const next = `<button class="btn ${met ? '' : 'primary'} dock-next big-next" type="button" data-tac="next" ${n > 1 ? '' : 'disabled'}>Next puzzle →</button>`;
+    return `
+      ${g ? `<p class="dock-goal ${met ? 'met' : ''}">${met ? "Today's puzzles done ✓" : `Today's plan: ${g.have} of ${g.need} puzzles`}</p>` : ''}
+      <div class="row dock-actions done-actions">
+        ${met ? `<a class="btn primary big-next" href="#coach">Back to My Coach →</a>` : next}
+        ${met ? `<button class="btn small" type="button" data-tac="next" ${n > 1 ? '' : 'disabled'}>Next puzzle</button>` : ''}
+        <button class="btn small ghost" type="button" data-tac="play-on">Play on</button>
+        ${met ? '' : '<button class="btn small ghost" type="button" data-tac="retry">Retry</button>'}
+      </div>`;
+  }
+
   function renderPanel() {
     const panel = document.getElementById('pz-panel');
     if (!panel || !s || s.kind !== 'player') return;
@@ -626,7 +653,7 @@ export function createTactics(ctx) {
           <p class="status-text">${esc(s.status.text)}</p>
           ${s.done && weaknessOf(s.p) ? `<p class="dock-weakness">Weakness: <strong>${esc(weaknessOf(s.p).name)}</strong></p>` : ''}
         </div>
-        <div class="row dock-actions">
+        ${s.done && !s.free ? doneActions() : `<div class="row dock-actions">
           ${s.done
             ? (s.free
               ? `<button class="btn" type="button" data-tac="take-back" ${s.played.length > s.freeStart ? '' : 'disabled'}>← Back</button>`
@@ -635,7 +662,7 @@ export function createTactics(ctx) {
           <button class="btn" type="button" data-tac="solution" ${s.done || s.shown ? 'disabled' : ''}>Solution</button>
           <button class="btn ghost" type="button" data-tac="retry">Retry</button>
           <button class="btn ${s.done && s.free ? 'primary' : ''} dock-next" type="button" data-tac="next" ${n > 1 ? '' : 'disabled'}>Next →</button>
-        </div>
+        </div>`}
       </div>
       <div class="row">
         <button class="btn ghost" type="button" data-tac="prev" ${n > 1 ? '' : 'disabled'}>← Previous puzzle</button>

@@ -430,6 +430,9 @@ export function createCoach(ctx) {
     };
 
     const tasks = plan[today];
+    const goals = Object.fromEntries(tasks.filter((t) => t.track && t.track.key.startsWith('puzzles:')).map((t) => [t.track.key, t.track.n]));
+    const goalDay = dateOf(today);
+    if (!c.todayGoals || c.todayGoals.date !== goalDay || JSON.stringify(c.todayGoals.goals) !== JSON.stringify(goals)) { c.todayGoals = { date: goalDay, goals }; persist(); }
     const next = tasks.findIndex((t, j) => !t.rest && !isDone(today, j));
     const started = tasks.some((t, j) => !t.rest && isDone(today, j));
     const real = tasks.filter((t) => !t.rest);
