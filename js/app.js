@@ -3,7 +3,8 @@ import { Board } from './board.js';
 import * as R from './repertoire.js';
 import { importPgn, exportPgn } from './pgn.js';
 import { schedule, introduce, dayKey, startOfDay, DAY, MINUTE } from './srs.js';
-import { loadData, saveData, defaultData, normalize, backupDue, backupAsked } from './store.js';
+import { loadData, saveData, defaultData, normalize, backupDue, backupAsked, backupReason } from './store.js';
+import { enrolMistakes } from './review.js';
 import { SAMPLES } from './samples.js';
 import { loadOpenings, searchOpenings, numbered, guessColor } from './library.js';
 import { isDue } from './srs.js';
@@ -38,6 +39,7 @@ if (!data) {
   }
   persist();
 }
+if (enrolMistakes(data)) persist(); // puzzles from earlier scans of your games join the review
 
 const ui = { pendingDelete: null, pendingRemove: null, pendingRestore: null };
 let board = null;
@@ -211,11 +213,7 @@ function renderHome() {
       </div>
       <button class="btn primary big" type="button" data-act="train-all" ${due + newReady > 0 ? '' : 'disabled'}>Start training</button>
     </div>
-    ${backupDue(data, now) ? `
-    <div class="card backup-ask">
-      <p>You haven't backed up for a month. Your openings and progress are saved only in this browser.</p>
-      <div class="row"><button class="btn" type="button" data-act="backup">Download backup</button><button class="btn ghost" type="button" data-act="backup-later">Not now</button></div>
-    </div>` : ''}
+    ${backupCard()}
 
     <h2 class="section-title">Repertoires</h2>
     ${rows.length ? `<ul class="rep-list">${rows.map(repRow).join('')}</ul>` : '<p class="empty">No repertoires yet.</p>'}
@@ -1212,8 +1210,22 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Home') editorJump(0);
 });
 
-const tactics = createTactics({ app, getData: () => data, persist, toast, esc, plural, go });
-const coachView = createCoach({ app, getData: () => data, persist, toast, esc, plural, go });
+/** The backup reminder: weekly, or after 50 puzzles, on the Repertoires, Tactics and Coach pages. */
+function backupCard() {
+  const why = backupReason(data);
+  if (!why) return '';
+  const lead = why.kind === 'puzzles'
+    ? `You've solved ${why.solved} puzzles since ${why.never ? 'you started' : 'your last backup'}.`
+    : why.never ? "You haven't saved a backup yet." : "It's been a week since your last backup.";
+  return `
+    <div class="card backup-ask" role="note">
+      <p><strong>${lead}</strong> Your openings, progress and puzzles are saved only in this browser. Clearing it or changing phones would lose them, so keep a backup file.</p>
+      <div class="row"><button class="btn primary" type="button" data-act="backup">Save a backup file</button><button class="btn ghost" type="button" data-act="backup-later">Not now</button></div>
+    </div>`;
+}
+
+const tactics = createTactics({ app, getData: () => data, persist, toast, esc, plural, go, backupCard });
+const coachView = createCoach({ app, getData: () => data, persist, toast, esc, plural, go, backupCard });
 const drillsView = createDrills({ app, getData: () => data, persist, esc, plural, go });
 
 const soundBtn = document.getElementById('sound-toggle');

@@ -58,7 +58,15 @@ you miss come back sooner.
   Coach plan for that day. Level and theme sets get a little harder after a
   first-try solve and easier after a miss. Every 10 puzzles there's a short
   summary, and on a computer Enter or → goes to the next puzzle, H gives a
-  hint and R retries.
+  hint and R retries. Puzzles made from your own games join the review, 5 a
+  day. "Think first" (off by default) asks you to tick off checks, captures
+  and threats before each first move.
+- **Endgame basics** (Drills): 11 textbook wins against full-strength
+  Stockfish, each checked as a win: mate with queen, rook or two rooks,
+  king and pawn endings and the Lucena, with the plan for each.
+- **Backup reminder**: a week after you start practising, or after 50
+  puzzles, the Repertoires, Tactics and Coach pages suggest saving a backup
+  file, since everything lives in this browser only.
 - **Drills** (Tactics page): Line spotter (tap every pinned piece against a
   shrinking clock), Fork finder (tap every square with a safe fork), Win it
   from here (convert a winning position against Stockfish, from your own

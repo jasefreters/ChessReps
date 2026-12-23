@@ -112,7 +112,7 @@ function solutionText(p) {
 }
 
 export function createTactics(ctx) {
-  const { app, getData, persist, toast, esc, plural, go } = ctx;
+  const { app, getData, persist, toast, esc, plural, go, backupCard = () => '' } = ctx;
   let board = null;
   let s = null; // player or editor state
 
@@ -157,6 +157,7 @@ export function createTactics(ctx) {
           <p class="sub">Choose a level. There's no label telling you what to look for, just like in a real game. Find what's wrong in your opponent's position, then look for checks, captures and threats. Hint shows which piece to move; Solution plays out the answer.</p>
         </div>
       </div>
+      ${backupCard()}
       ${reviewHtml()}
       <ul class="rep-list" id="tac-sets"><li class="empty">Loading puzzles…</li></ul>
 
@@ -207,8 +208,8 @@ export function createTactics(ctx) {
       const all = mixed(sets);
       list.insertAdjacentHTML('afterend', `
       <div class="section-head"><h2 class="section-title">Drills</h2>
-        <p class="hint">Training that isn't puzzles: spot pins and forks against the clock, finish off winning positions, and play your openings into a real game.</p></div>
-      <div class="row"><a class="btn primary" href="#drills">Open drills</a><a class="btn" href="#drill-lines">Line spotter</a><a class="btn" href="#drill-forks">Fork finder</a><a class="btn" href="#drill-convert">Win it from here</a><a class="btn" href="#drill-spar">Opening sparring</a></div>
+        <p class="hint">Training that isn't puzzles: spot pins and forks against the clock, finish off winning positions, learn the basic endgame wins and play your openings into a real game.</p></div>
+      <div class="row"><a class="btn primary" href="#drills">Open drills</a><a class="btn" href="#drill-lines">Line spotter</a><a class="btn" href="#drill-forks">Fork finder</a><a class="btn" href="#drill-convert">Win it from here</a><a class="btn" href="#drill-endgames">Endgame basics</a><a class="btn" href="#drill-spar">Opening sparring</a></div>
       <div class="section-head"><h2 class="section-title">Practise by theme</h2>
         <p class="hint">To work on one pattern. These tell you the theme up front; the levels above keep it hidden, like a real game.</p></div>
       <ul class="theme-grid">${Object.entries(WEAKNESSES).map(([id, w]) => {
@@ -294,7 +295,7 @@ export function createTactics(ctx) {
       <aside class="panel" id="pz-panel" aria-live="polite"></aside>
     </section>`;
     board = new Board(document.getElementById('board'), {
-      canMove: (c) => Boolean(s && s.awaiting && c === s.userColor),
+      canMove: (c) => Boolean(s && s.awaiting && c === s.userColor && !thinkLocked()),
       onMove: playerMove,
     });
     const prog = getData().puzzleProgress;
@@ -322,6 +323,7 @@ export function createTactics(ctx) {
       p, chess: new Chess(p.fen), idx: 0, mistakes: 0, hinted: false, shown: false,
       done: false, awaiting: false, played: [], lastMove: null, confirmRemove: false,
       engineOn: s.engineUser, evalFen: null, free: false, thinking: false,
+      think: getData().settings.thinkFirst ? { checks: false, captures: false, threats: false } : null,
     });
     showEvalBar();
     s.userColor = p.lead ? (s.chess.turn() === 'w' ? 'b' : 'w') : s.chess.turn();
@@ -709,6 +711,20 @@ export function createTactics(ctx) {
     bottom.innerHTML = row(them, diff);
   }
 
+  // Think first: before the first move, tick off checks, captures and threats (both sides). Off by default.
+  const THINK = [['checks', 'Checks'], ['captures', 'Captures'], ['threats', 'Threats']];
+  function thinkLocked() {
+    return Boolean(s && s.think && s.awaiting && s.idx === 0 && !s.done && !s.free);
+  }
+  function thinkTick(k) {
+    if (!thinkLocked()) return;
+    s.think[k] = !s.think[k];
+    if (THINK.every(([x]) => s.think[x])) {
+      s.think = null;
+      setStatus(`${colorName(s.userColor)} to move`, 'Checked. Now make your move.', 'ask');
+    } else renderPanel();
+  }
+
   /** Today's Coach goal for this set, if the plan has one: { have, need }. */
   function planGoal() {
     const data = getData();
@@ -755,7 +771,12 @@ export function createTactics(ctx) {
       </div>
       ${s.blurb ? `<p class="hint">${esc(s.blurb)}</p>` : ''}
       <div class="dock">
-        <div class="status tone-${s.status.tone}">
+        ${thinkLocked() ? `<div class="status tone-ask">
+          <p class="status-title">Think first<span class="dock-count">${s.p.rating ? `Rated ${esc(s.p.rating)} · ` : ''}${s.i + 1}/${n}</span></p>
+          <p class="status-text">Look for every check, capture and threat, for both sides. Tap each once you've looked.</p>
+        </div>
+        <div class="row dock-actions think-row">${THINK.map(([k, label]) => `<button class="btn ${s.think[k] ? 'primary' : ''}" type="button" data-tac="think" data-k="${k}" aria-pressed="${s.think[k]}">${s.think[k] ? '✓ ' : ''}${label}</button>`).join('')}</div>
+        ` : `<div class="status tone-${s.status.tone}">
           <p class="status-title">${esc(s.status.title)}<span class="dock-count">${s.p.rating ? `Rated ${esc(s.p.rating)} · ` : ''}${s.i + 1}/${n}</span></p>
           <p class="status-text">${esc(s.status.text)}</p>
           ${s.done && s.why && !s.free ? `<p class="status-why">${esc(s.why)}</p>` : ''}
@@ -770,12 +791,13 @@ export function createTactics(ctx) {
           <button class="btn" type="button" data-tac="solution" ${s.done || s.shown ? 'disabled' : ''}>Solution</button>
           <button class="btn ghost" type="button" data-tac="retry">Retry</button>
           <button class="btn ${s.done && s.free ? 'primary' : ''} dock-next" type="button" data-tac="next" ${n > 1 ? '' : 'disabled'}>Next →</button>
-        </div>`}
+        </div>`}`}
       </div>
       <p class="key-hint">Keys: <kbd>Enter</kbd> or <kbd>→</kbd> next · <kbd>H</kbd> hint · <kbd>R</kbd> retry</p>
       <div class="row">
         <button class="btn ghost" type="button" data-tac="prev" ${n > 1 ? '' : 'disabled'}>← Previous puzzle</button>
         <button class="btn ${s.engineOn ? '' : 'ghost'}" type="button" data-tac="engine" aria-pressed="${s.engineOn}">Engine: ${s.engineOn ? 'on' : 'off'}</button>
+        <button class="btn ${getData().settings.thinkFirst ? '' : 'ghost'}" type="button" data-tac="think-mode" aria-pressed="${Boolean(getData().settings.thinkFirst)}" title="Before your first move, tick off checks, captures and threats">Think first: ${getData().settings.thinkFirst ? 'on' : 'off'}</button>
         ${String(s.p.id).startsWith('my-') ? `<button class="btn ${s.confirmRemove ? 'danger' : 'ghost'}" type="button" data-tac="remove-mine">${s.confirmRemove ? 'Confirm: remove this puzzle' : 'Remove this puzzle'}</button>` : ''}
       </div>
       ${s.done && weaknessOf(s.p) ? `
@@ -1345,6 +1367,16 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
     retry: () => { s.again = true; startPuzzle(); },
     next: () => goNext(),
     prev: () => goPrev(),
+    think: (el) => thinkTick(el.dataset.k),
+    'think-mode': () => {
+      const st = getData().settings;
+      st.thinkFirst = !st.thinkFirst;
+      persist();
+      // Applies straight away if you haven't moved yet, otherwise from the next puzzle.
+      if (s.idx === 0 && !s.done && !s.free) s.think = st.thinkFirst ? { checks: false, captures: false, threats: false } : null;
+      toast(st.thinkFirst ? 'Think first is on: tick off checks, captures and threats before each first move.' : 'Think first is off.');
+      renderPanel();
+    },
     'sum-close': (el) => { const d = el.closest('dialog'); if (d) d.close(); },
     delete: (el) => {
       const id = el.dataset.id;

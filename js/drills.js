@@ -22,7 +22,26 @@ export const DRILLS = {
   forks: { name: 'Fork finder', text: 'Tap every square where the side to move can attack two targets at once, safely. Fifteen seconds a position.' },
   convert: { name: 'Win it from here', text: "You're clearly winning. Beat Stockfish from here: trade pieces, keep everything protected, no brilliancies needed." },
   spar: { name: 'Opening sparring', text: 'Play your repertoire against its replies, then keep playing against Stockfish once the book runs out.' },
+  endgames: { name: 'Endgame basics', text: 'The wins every player needs: mate with a queen or rook, win with a king and pawn, and the Lucena. Stockfish defends.' },
 };
+
+/**
+ * Endgame basics: textbook winning positions, each checked with Stockfish as a win for White.
+ * goal 'mate': checkmate the king. goal 'queen': promote the pawn to a queen.
+ */
+export const ENDGAMES = [
+  { group: 'Queen and king', fen: '8/8/8/4k3/8/8/8/3QK3 w - - 0 1', goal: 'mate', tip: "Box the king in with your queen a knight's move away, follow it to the edge, then bring your king up for the mate. Always leave the king a square until the mate, or it's stalemate." },
+  { group: 'Queen and king', fen: '8/8/3k4/8/8/8/8/Q3K3 w - - 0 1', goal: 'mate', tip: "Same plan from further out: shrink the box with the queen a knight's move from the king, then mate with your king's help." },
+  { group: 'Rook and king', fen: '8/8/8/4k3/8/8/8/R3K3 w - - 0 1', goal: 'mate', tip: 'Cut the king off with your rook, bring your king up opposite theirs, then check from the side to push it back a row. Repeat until it reaches the edge.' },
+  { group: 'Rook and king', fen: '8/8/8/8/3k4/8/8/4K2R w - - 0 1', goal: 'mate', tip: "Rook cuts the king off; your king walks up. When the kings face each other with one square between, check from the side. If their king attacks your rook, move it to the far side." },
+  { group: 'Two rooks', fen: '8/8/8/4k3/8/8/8/R3K2R w - - 0 1', goal: 'mate', tip: 'The ladder: one rook holds a row, the other checks on the next row. Step by step to the edge. Keep the rooks well away from the king.' },
+  { group: 'King and pawn', fen: '4k3/8/4K3/4P3/8/8/8/8 w - - 0 1', goal: 'queen', tip: 'Your king on the sixth rank in front of the pawn wins whoever is to move. Keep the king ahead of the pawn and push only when it is safe.' },
+  { group: 'King and pawn', fen: '8/4k3/8/4K3/4P3/8/8/8 b - - 0 1', goal: 'queen', tip: 'You have the opposition (kings facing, one square between, them to move). Keep it: step forward or sideways with your king to stay in front of the pawn.' },
+  { group: 'King and pawn', fen: '8/8/8/3k4/8/3K4/3P4/8 b - - 0 1', goal: 'queen', tip: "King first, pawn later. Use the opposition to walk your king up the board, and push the pawn when your king is already in front of it." },
+  { group: 'King and pawn', fen: '8/8/4k3/8/4K3/4P3/8/8 b - - 0 1', goal: 'queen', tip: "Don't rush the pawn. Get your king to the sixth rank in front of the pawn, then the pawn walks through." },
+  { group: 'Lucena', fen: '1K6/1P1k4/8/8/8/8/r7/2R5 w - - 0 1', goal: 'queen', tip: "Build a bridge: check to move their king further away, put your rook on the fourth rank, then bring your king out. When their rook checks, your rook blocks." },
+  { group: 'Lucena', fen: '2K5/2P1k3/8/8/8/8/1r6/3R4 w - - 0 1', goal: 'queen', tip: 'Their king is already cut off. Rook to the fourth rank, king out, and block the checks with the rook.' },
+];
 
 let posPromise = null;
 /** Every position along every puzzle solution, plus the final positions (where the solver is winning). */
@@ -141,6 +160,8 @@ export function createDrills(ctx) {
     if (h === 'drill-lines' || h === 'drill-forks') return startTap(h.slice(6));
     if (h === 'drill-convert') return startConvert();
     if (h === 'drill-spar') return renderSparList();
+    if (h === 'drill-endgames') return renderEndgameList();
+    if (h.startsWith('drill-endgames-')) return startEndgame(Number(h.slice(15)));
     if (h.startsWith('drill-spar-')) return startSpar(h.slice(11));
     return renderHub();
   }
@@ -154,6 +175,7 @@ export function createDrills(ctx) {
       forks: d.forks && d.forks.best ? `Best ${d.forks.best}/${ROUND}` : 'Not tried yet',
       convert: d.convert && d.convert.tried ? `${d.convert.won || 0} won of ${d.convert.tried}` : 'Not tried yet',
       spar: d.spar && d.spar.games ? `${plural(d.spar.games, 'game')} played` : 'Not tried yet',
+      endgames: d.endgames && d.endgames.won ? `${Object.keys(d.endgames.won).length} of ${ENDGAMES.length} won` : 'Not tried yet',
     };
     app.innerHTML = `
     <section class="home">
@@ -338,6 +360,35 @@ export function createDrills(ctx) {
     nextConvert();
   }
 
+  function renderEndgameList() {
+    const won = (drills().endgames || {}).won || {};
+    app.innerHTML = `
+    <section class="home">
+      <a class="back" href="#drills">← Drills</a>
+      <div class="today"><div class="today-text">
+        <p class="eyebrow">Drill</p>
+        <h1>Endgame basics</h1>
+        <p class="sub">${esc(DRILLS.endgames.text)} Win each one against full-strength Stockfish. Every position here is a win with good play.</p>
+      </div></div>
+      <ol class="endgame-list">${ENDGAMES.map((e, i) => `
+        <li><a class="theme-card" href="#drill-endgames-${i}"><strong>${won[i] ? '✓ ' : ''}${esc(e.group)}</strong>
+          <span>${e.goal === 'mate' ? 'Checkmate the king' : 'Promote the pawn'} · ${e.fen.split(' ')[1] === 'w' ? 'you move first' : 'Stockfish moves first'}</span></a></li>`).join('')}
+      </ol>
+    </section>`;
+  }
+
+  async function startEndgame(i) {
+    const e = ENDGAMES[i];
+    if (!e) return go('drill-endgames');
+    workspace();
+    board = new Board(document.getElementById('board'), {
+      canMove: (c) => Boolean(s && s.awaiting && c === s.me),
+      onMove: convertMove,
+    });
+    s = { kind: 'convert', token: 1, eg: e, egIndex: i, queue: [{ fen: e.fen, me: 'w', source: 'endgame', eg: true }], history: [] };
+    nextConvert();
+  }
+
   async function nextConvert() {
     const token = ++s.token;
     const panel = document.getElementById('dr-panel');
@@ -348,13 +399,13 @@ export function createDrills(ctx) {
       try { r = await analyse(cand.fen, { depth: 12, movetime: 600 }); } catch { panel.innerHTML = "<p class=\"empty\">The engine couldn't start on this device.</p>"; return; }
       if (!s || s.token !== token) return;
       const adv = (c.turn() === cand.me ? 1 : -1) * (r.mate != null ? (r.mate > 0 ? 99999 : -99999) : r.cp || 0);
-      if (adv < 250 || adv > 1200) continue; // not clearly winning, or already over
+      if (!cand.eg && (adv < 250 || adv > 1200)) continue; // not clearly winning, or already over
       Object.assign(s, { start: cand, chess: c, me: cand.me, adv, moves: 0, over: null, awaiting: false, played: [] });
       board.marks = {};
       board.setArrows([]);
       board.setOrientation(s.me);
       board.setGame(c);
-      showEval((s.me === 'w' ? 1 : -1) * adv, null, 'Stockfish');
+      showEval((s.me === 'w' ? 1 : -1) * adv, r.mate != null ? Math.abs(r.mate) : null, 'Stockfish');
       if (c.turn() !== s.me) engineConvert(); else { s.awaiting = true; renderConvert(); }
       return;
     }
@@ -369,8 +420,10 @@ export function createDrills(ctx) {
     s.moves++;
     s.awaiting = false;
     board.setGame(s.chess, [mv.from, mv.to]);
-    if (s.chess.isCheckmate()) return finishConvert('won', 'Checkmate. Converted!'), true;
+    if (s.chess.isCheckmate()) return finishConvert('won', s.eg ? 'Checkmate. Endgame won!' : 'Checkmate. Converted!'), true;
+    if (s.chess.isStalemate()) return finishConvert('slipped', "Stalemate: their king had no move but wasn't in check, so it's a draw. Leave it a square until the mate."), true;
     if (s.chess.isDraw()) return finishConvert('slipped', 'That is a draw. The win slipped.'), true;
+    if (s.eg && s.eg.goal === 'queen' && mv.promotion === 'q') return finishConvert('won', 'Promoted to a queen. Endgame won!'), true;
     engineConvert();
     return true;
   }
@@ -384,13 +437,15 @@ export function createDrills(ctx) {
     const mine = r.mate != null ? (r.mate > 0 ? -99999 : 99999) : -(r.cp || 0);
     s.adv = mine;
     showEval((s.me === 'w' ? 1 : -1) * mine, r.mate != null ? Math.abs(r.mate) : null, `after ${plural(s.moves, 'move')}`);
-    if (r.mate != null && r.mate < 0) return finishConvert('won', `Stockfish sees a forced mate for you after ${plural(s.moves, 'move')}. Converted!`);
+    if (!s.eg && r.mate != null && r.mate < 0) return finishConvert('won', `Stockfish sees a forced mate for you after ${plural(s.moves, 'move')}. Converted!`);
+    if (s.eg && s.eg.goal === 'mate' && r.mate == null && mine < 400) return finishConvert('slipped', 'Your queen or rook is gone, so there is no mate left. Take back and keep your pieces protected.');
     if (mine < 150 && s.moves > 0) return finishConvert('slipped', `Your advantage is down to ${(mine / 100).toFixed(1)}. The win slipped: take back and look for a safer move, or try again.`);
     let mv = null;
     try { mv = s.chess.move(uci(r.best)); } catch { mv = null; }
     if (mv) { s.played.push(mv.san); board.setGame(s.chess, [mv.from, mv.to]); }
     if (s.chess.isCheckmate()) return finishConvert('slipped', 'Checkmate. Stockfish turned it round.');
     if (s.chess.isDraw()) return finishConvert('slipped', 'That is a draw. The win slipped.');
+    if (s.eg && s.moves >= 50) return finishConvert('slipped', 'Still not finished after 50 moves. Follow the plan in the tip, step by step, and try again.');
     if (s.moves >= 60) return finishConvert('slipped', 'Still winning after 60 moves, but not finished. Look for trades that make it simple.');
     s.awaiting = true;
     renderConvert(mv ? `Stockfish played ${mv.san}.` : '');
@@ -399,6 +454,14 @@ export function createDrills(ctx) {
   function finishConvert(result, text) {
     s.over = { result, text };
     s.awaiting = false;
+    if (s.eg && !s.counted) {
+      const r = record('endgames');
+      r.tried = (r.tried || 0) + 1;
+      if (result === 'won') (r.won ||= {})[s.egIndex] = true;
+      logActivity(getData(), 'drill:endgames');
+      s.counted = true;
+      persist();
+    }
     const r = record('convert');
     if (!s.counted) { r.tried = (r.tried || 0) + 1; if (result === 'won') r.won = (r.won || 0) + 1; logActivity(getData(), 'drill:convert'); s.counted = true; persist(); }
     play(result === 'won' ? 'success' : 'wrong');
@@ -427,7 +490,27 @@ export function createDrills(ctx) {
     if (!panel || !s) return;
     const st = s.over
       ? { tone: s.over.result === 'won' ? 'good' : 'bad', title: s.over.result === 'won' ? 'Won' : 'Not converted', text: s.over.text }
-      : { tone: s.awaiting ? 'ask' : 'wait', title: s.awaiting ? `${colorName(s.me)} to move` : 'Stockfish is thinking', text: note || `You're about +${(s.adv / 100).toFixed(1)}. Win it: checkmate, or reach a position where Stockfish sees a forced mate for you.` };
+      : { tone: s.awaiting ? 'ask' : 'wait', title: s.awaiting ? `${colorName(s.me)} to move` : 'Stockfish is thinking', text: note || (s.eg ? (s.eg.goal === 'mate' ? 'Checkmate the king.' : 'Promote the pawn to a queen.') : `You're about +${(s.adv / 100).toFixed(1)}. Win it: checkmate, or reach a position where Stockfish sees a forced mate for you.`) };
+    if (s.eg) {
+      const won = Object.keys(record('endgames').won || {}).length;
+      panel.innerHTML = `
+      <a class="back" href="#drill-endgames">← Endgame basics</a>
+      <div class="panel-head">
+        <p class="eyebrow">Endgame basics · ${s.egIndex + 1} of ${ENDGAMES.length}</p>
+        <h2 class="panel-title">${esc(s.eg.group)}</h2>
+        <p class="meta"><span>${s.eg.goal === 'mate' ? 'Checkmate the king' : 'Promote the pawn'}</span><span>${won} of ${ENDGAMES.length} won</span></p>
+      </div>
+      <div class="dock">
+        <div class="status tone-${st.tone}"><p class="status-title">${esc(st.title)}<span class="dock-count">${plural(s.moves, 'move')}</span></p><p class="status-text">${esc(st.text)}</p></div>
+        <div class="row dock-actions">
+          ${s.over && s.over.result !== 'won' ? '<button class="btn" type="button" data-dr="cv-back">← Back</button>' : ''}
+          <button class="btn ghost" type="button" data-dr="cv-retry">Start again</button>
+          <button class="btn ${s.over ? 'primary' : ''} dock-next" type="button" data-dr="cv-next">Next endgame →</button>
+        </div>
+      </div>
+      <div class="status tone-ask"><p class="status-title">The plan</p><p class="status-text">${esc(s.eg.tip)}</p></div>`;
+      return;
+    }
     const r = record('convert');
     panel.innerHTML = `
       <a class="back" href="#drills">← Drills</a>
@@ -641,6 +724,7 @@ export function createDrills(ctx) {
     if (act === 'check') checkTap();
     else if (act === 'next') { s.i++; nextTap(); }
     else if (act === 'again') render(`drill-${s.kind}`);
+    else if (act === 'cv-next' && s.eg) { stopEngine(); go(`drill-endgames-${(s.egIndex + 1) % ENDGAMES.length}`); }
     else if (act === 'cv-next') { stopEngine(); s.counted = false; nextConvert(); }
     else if (act === 'cv-retry') { stopEngine(); s.queue.unshift(s.start); s.counted = false; s.moves = 0; nextConvert(); }
     else if (act === 'cv-back') convertBack();

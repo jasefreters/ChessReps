@@ -9,7 +9,7 @@ import { loadOpenings } from './library.js';
 import { buildPreset, mergeInto } from './presets.js';
 import { analyse, stop as stopEngine } from './engine.js';
 import { activityOn } from './activity.js';
-import { dueIds } from './review.js';
+import { dueIds, enrolMistakes } from './review.js';
 import { dayKey } from './srs.js';
 
 const API = 'https://api.chess.com/pub/player/';
@@ -21,7 +21,7 @@ const LEVELS = [
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
 export function createCoach(ctx) {
-  const { app, getData, persist, toast, esc, plural, go } = ctx;
+  const { app, getData, persist, toast, esc, plural, go, backupCard = () => '' } = ctx;
   let games = null; // this visit's loaded games (not saved)
   let busy = false;
   let stopRequested = false;
@@ -926,6 +926,7 @@ Keep it in plain words and only use figures from my games.`;
         <p class="meta"><span>Level ${LEVELS.indexOf(inp.lvl) + 1} · ${inp.lvl.name}</span><button class="linklike" type="button" data-coach="manual-form" data-edit="1">Edit plan</button></p>
       </div></div>
       ${planHtml(plan, true)}
+      ${backupCard()}
       <details class="about-plan">
         <summary>About this plan</summary>
         <p>Working on: ${esc(inp.themes.map((t) => THEMES[t].name).join(', '))}.</p>
@@ -936,7 +937,7 @@ Keep it in plain words and only use figures from my games.`;
         </div>
       </details>
       <div class="section-head"><h2 class="section-title">Drills</h2></div>
-      <div class="row"><a class="btn" href="#drill-lines">Line spotter</a><a class="btn" href="#drill-forks">Fork finder</a><a class="btn" href="#drill-convert">Win it from here</a><a class="btn" href="#drill-spar">Opening sparring</a></div>
+      <div class="row"><a class="btn" href="#drill-lines">Line spotter</a><a class="btn" href="#drill-forks">Fork finder</a><a class="btn" href="#drill-convert">Win it from here</a><a class="btn" href="#drill-endgames">Endgame basics</a><a class="btn" href="#drill-spar">Opening sparring</a></div>
       ${claudeHtml(c.username)}
       <p class="hint">Saved in this browser only.</p>
     </section>`;
@@ -1061,6 +1062,7 @@ Keep it in plain words and only use figures from my games.`;
         </div>
       </div>
       ${planHtml(plan, false)}
+      ${backupCard()}
       <div class="section-head"><h2 class="section-title">Your games</h2></div>
       <div class="row">
         <button class="btn" type="button" data-coach="refresh" ${rep.source === 'pgn' ? 'disabled' : ''}>Refresh with new games</button>
@@ -1236,11 +1238,12 @@ Keep it in plain words and only use figures from my games.`;
         let added = 0;
         for (const p of found) if (!have.has(`${p.fen}|${p.line[0]}`)) { data.myPuzzles.push(p); added++; }
         c.mistakesSet = setId;
+        enrolMistakes(data);
         persist();
         busy = false;
         renderReport();
         const m2 = document.getElementById('scan-msg');
-        if (m2) m2.textContent = `Found ${plural(found.length, 'mistake')} in ${plural(c.mistakeStats.games, 'game')}; ${plural(added, 'new puzzle')} added.${stopRequested ? ' (Stopped early.)' : ''}`;
+        if (m2) m2.textContent = `Found ${plural(found.length, 'mistake')} in ${plural(c.mistakeStats.games, 'game')}; ${plural(added, 'new puzzle')} added${added ? ', and they join your review, 5 a day' : ''}.${stopRequested ? ' (Stopped early.)' : ''}`;
         document.getElementById('coach-mistakes')?.scrollIntoView({ block: 'start' });
       } catch (err) {
         busy = false;

@@ -30,3 +30,19 @@ export function laterCount(data) {
   const today = dayKey(Date.now());
   return Object.values(data.puzzleReview || {}).filter((r) => r && r.due > today).length;
 }
+
+/**
+ * Puzzles made from your own games' mistakes join the review: you got them wrong once already, in a real game.
+ * Five a day, so a big scan doesn't flood today's list. Each is marked so it is only added once.
+ */
+export function enrolMistakes(data, perDay = 5) {
+  const q = (data.puzzleReview ||= {});
+  let k = 0;
+  for (const p of data.myPuzzles || []) {
+    if (!p || p.inReview || !String(p.setId || '').startsWith('mistakes-')) continue;
+    p.inReview = true;
+    if (!q[p.id]) q[p.id] = { due: inDays(Math.floor(k / perDay)), step: 0 };
+    k++;
+  }
+  return k;
+}

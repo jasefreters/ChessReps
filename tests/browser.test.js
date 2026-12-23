@@ -40,7 +40,7 @@ test('the site starts with no other website available, and every page opens', as
   assert.deepStrictEqual(errors, []);
 });
 
-test('a backup is suggested after 30 days, and "Not now" puts it off for another 30', async (t) => {
+test('a backup is suggested a week after you start practising or after 50 puzzles, and "Not now" puts it off', async (t) => {
   const srv = http.createServer(server.listeners('request')[0]);
   await new Promise((r) => srv.listen(0, r));
   const browser = await chromium.launch();
@@ -49,12 +49,25 @@ test('a backup is suggested after 30 days, and "Not now" puts it off for another
   await page.route((u) => u.hostname !== 'localhost', (r) => r.abort());
   const ready = async () => { await page.goto(url); await page.waitForSelector('.home'); return page.locator('.backup-ask').count(); };
   assert.strictEqual(await ready(), 0, 'someone new is not asked');
-  await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('book-moves:v1')); d.repertoires.forEach((r) => { r.created = Date.now() - 31 * 86400000; }); localStorage.setItem('book-moves:v1', JSON.stringify(d)); });
+  await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('book-moves:v1')); d.repertoires.forEach((r) => { r.created = Date.now() - 8 * 86400000; }); localStorage.setItem('book-moves:v1', JSON.stringify(d)); });
+  assert.strictEqual(await ready(), 0, 'sample openings nobody has practised are not worth a reminder');
+  await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('book-moves:v1')); d.repertoires[0].cards = { x: { due: 0 } }; localStorage.setItem('book-moves:v1', JSON.stringify(d)); });
   assert.strictEqual(await ready(), 1);
   await page.click('[data-act="backup-later"]');
   assert.strictEqual(await page.locator('.backup-ask').count(), 0);
   assert.strictEqual(await ready(), 0);
-  await page.evaluate(() => localStorage.setItem('book-moves:v1:backup-asked', String(Date.now() - 31 * 86400000)));
+  await page.evaluate(() => localStorage.setItem('book-moves:v1:backup-asked', String(Date.now() - 8 * 86400000)));
+  assert.strictEqual(await ready(), 1);
+  await page.evaluate(() => {
+    localStorage.setItem('book-moves:v1:backup-asked', String(Date.now()));
+    const d = JSON.parse(localStorage.getItem('book-moves:v1')); const t = new Date();
+    d.activity = { [`${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`]: { 'puzzles:any': 50 } };
+    localStorage.setItem('book-moves:v1', JSON.stringify(d));
+  });
+  assert.strictEqual(await ready(), 1, '50 puzzles since the last backup');
+  await page.click('[data-act="backup-later"]');
+  assert.strictEqual(await ready(), 0, "puzzles solved before today's backup don't count again");
+  await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('book-moves:v1')); d.activity = {}; localStorage.setItem('book-moves:v1', JSON.stringify(d)); localStorage.setItem('book-moves:v1:backup-asked', String(Date.now() - 8 * 86400000)); });
   assert.strictEqual(await ready(), 1);
   const [file] = await Promise.all([page.waitForEvent('download'), page.click('.backup-ask [data-act="backup"]')]);
   assert.match(file.suggestedFilename(), /^book-moves-backup-/);
