@@ -6,7 +6,7 @@ import { schedule, introduce, dayKey, startOfDay, DAY, MINUTE } from './srs.js';
 import { loadData, saveData, defaultData, normalize, backupDue, backupAsked, backupReason } from './store.js';
 import { enrolMistakes } from './review.js';
 import { seedHistory } from './activity.js';
-import { progressHtml, checkMilestones } from './progress.js';
+import { progressHtml, checkMilestones, weekReport } from './progress.js';
 import { SAMPLES } from './samples.js';
 import { loadOpenings, searchOpenings, numbered, guessColor } from './library.js';
 import { isDue } from './srs.js';
@@ -52,9 +52,28 @@ let toastTimer = null;
 /** Pause before the opponent answers a correct move: just long enough to see your move land. */
 const REPLY_DELAY = 150;
 
+/** The ring in the top bar: today's plan, filling as tasks are done, gold when they all are. */
+function updateRing() {
+  const el = document.getElementById('goal-ring');
+  if (!el || typeof coachView === 'undefined') return;
+  let p = null;
+  try { p = coachView.todayProgress(); } catch { p = null; }
+  if (!p || !p.total) { el.hidden = true; return; }
+  const f = p.done / p.total;
+  const r = 11;
+  const c = 2 * Math.PI * r;
+  const full = p.done >= p.total;
+  el.hidden = false;
+  el.classList.toggle('full', full);
+  el.setAttribute('aria-label', full ? "Today's plan done" : `Today's plan: ${p.done} of ${p.total} done`);
+  el.title = el.getAttribute('aria-label');
+  el.innerHTML = `<svg viewBox="0 0 28 28" aria-hidden="true"><circle class="gr-track" cx="14" cy="14" r="${r}"/><circle class="gr-fill" cx="14" cy="14" r="${r}" stroke-dasharray="${(f * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 14 14)"/></svg><span class="gr-text" aria-hidden="true">${full ? '✓' : `${p.done}/${p.total}`}</span>`;
+}
+
 function persist() {
   const earned = checkMilestones(data);
   storageOk = saveData(data);
+  setTimeout(updateRing, 0);
   earned.forEach((m, i) => setTimeout(() => toast(`🏅 Milestone: ${m.name}`), 900 + i * 2600)); // after any message the action itself shows, one at a time
   if (storageNote) storageNote.hidden = storageOk;
 }
@@ -1011,6 +1030,17 @@ const actions = {
     download(name, JSON.stringify(data), 'text/plain');
     done('Backup file saved. Email it to yourself or put it on a USB or cloud drive, then use Restore backup on the other device.');
   },
+  'share-week': async () => {
+    const { text } = weekReport(data);
+    try {
+      if (navigator.share) { await navigator.share({ text }); return; }
+      await navigator.clipboard.writeText(text);
+      toast('Copied. Paste it into a message to your mates.');
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      toast('Sharing isn\'t available here.');
+    }
+  },
   'backup-later': () => { backupAsked(); document.querySelector('.backup-ask')?.remove(); },
   restore: () => {
     data = ui.pendingRestore;
@@ -1280,5 +1310,7 @@ if (soundBtn) {
 }
 
 window.addEventListener('hashchange', route);
+window.addEventListener('hashchange', () => setTimeout(updateRing, 0));
 persist();
 route();
+updateRing();

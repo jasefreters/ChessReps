@@ -1069,3 +1069,37 @@ dialog.summary .row { margin-top: 14px; }
 .pg-badges li { padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
 .pg-badges li.on { color: var(--ink); border-color: var(--good); background: var(--good-soft); font-weight: 600; }
 .pg-grid > * { min-width: 0; }
+
+/* Goal ring in the top bar */
+.topbar nav a.goal-ring, .goal-ring { position: relative; display: inline-grid; place-items: center; width: 34px; height: 34px; color: var(--accent); text-decoration: none; }
+.goal-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.goal-ring .gr-track { fill: none; stroke: var(--line); stroke-width: 3; }
+.goal-ring .gr-fill { fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; transition: stroke-dasharray 0.4s ease; }
+.goal-ring .gr-text { position: relative; font-size: 0.62rem; font-weight: 700; color: var(--ink); letter-spacing: -0.02em; }
+.topbar nav a.goal-ring.full, .goal-ring.full { color: #c9971c; }
+.goal-ring.full .gr-text { color: #a77a0c; font-size: 0.9rem; }
+@media (prefers-color-scheme: dark) { .goal-ring.full .gr-text { color: #e7b93c; } .topbar nav a.goal-ring.full { color: #e7b93c; } }
+.goal-ring:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 50%; }
+
+/* Weekly report card */
+.wk-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.wk-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 8px 0 6px; }
+.wk-stats div { min-width: 0; }
+.wk-stats dt { font-size: 0.75rem; color: var(--muted); }
+.wk-stats dd { margin: 2px 0 0; font-size: 1.05rem; }
+.wk-stats dd strong { font-size: 1.35rem; }
+.wk-line { margin: 4px 0; }
+.wk-goal { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+@media (max-width: 520px) { .wk-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Weakness map */
+.wmap { list-style: none; margin: 8px 0 4px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.wmap-tile { display: flex; flex-direction: column; gap: 4px; min-height: 72px; padding: 10px; border-radius: 10px; border: 1px solid var(--line); color: var(--ink); text-decoration: none; }
+.wmap-tile:hover { border-color: var(--muted); }
+.wmap-name { font-weight: 600; font-size: 0.9rem; line-height: 1.2; }
+.wmap-val { font-size: 0.8rem; color: var(--muted); margin-top: auto; }
+.wmap-val strong { font-size: 1rem; color: var(--ink); }
+.wmap-tile.weak { background: color-mix(in srgb, #d0453a 16%, transparent); border-color: color-mix(in srgb, #d0453a 45%, transparent); }
+.wmap-tile.mid { background: color-mix(in srgb, #d99a1e 16%, transparent); border-color: color-mix(in srgb, #d99a1e 45%, transparent); }
+.wmap-tile.strong { background: color-mix(in srgb, #2f8a4a 16%, transparent); border-color: color-mix(in srgb, #2f8a4a 45%, transparent); }
+.wmap-tile.none { border-style: dashed; }

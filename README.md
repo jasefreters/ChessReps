@@ -70,6 +70,12 @@ you miss come back sooner.
   endgames won and milestones (`js/progress.js`). A small daily summary is
   kept for a year for this (`history` in saved data); the detailed log
   still keeps two weeks.
+- **Goal ring** (top bar): today's plan, filling as tasks are done and
+  turning gold when they all are. Only shows once there's a Coach plan.
+- **Your week** (Your progress): the last 7 days against the 7 before, best
+  day, weakest spot and one goal for next week, with a Share my week button.
+- **Weakness map** (Your progress): each weakness as a tile, red, amber or
+  green by first-try rate; tap one to practise it.
 - **Backup reminder**: a week after you start practising, or after 50
   puzzles, the Repertoires, Tactics and Coach pages suggest saving a backup
   file, since everything lives in this browser only.

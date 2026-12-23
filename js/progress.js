@@ -8,6 +8,7 @@ import { ENDGAMES } from './drills.js';
 import { WEAKNESSES } from './tactics.js';
 
 const DAY = 864e5;
+const pct = (v) => `${Math.round(v * 100)}%`;
 const DAY_LETTERS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 const units = (h) => (h ? (h.p || 0) + (h.d || 0) * 5 + Math.ceil((h.t || 0) / 5) : 0);
 const level = (u) => (u <= 0 ? 0 : u < 5 ? 1 : u < 10 ? 2 : u < 20 ? 3 : 4);
@@ -126,7 +127,6 @@ function weakRows(hist) {
 function weakHtml(hist) {
   const rows = weakRows(hist);
   if (!rows.length) return '<p class="hint">Solve a few puzzles of each kind and your first-try rate for each weakness shows here, weakest first.</p>';
-  const pct = (v) => `${Math.round(v * 100)}%`;
   return `<ul class="pg-bars">${rows.map((r) => {
     const name = (WEAKNESSES[r.w] || {}).name || r.w;
     const trend = r.then === null ? '' : r.now - r.then >= 0.05 ? ' <span class="pg-change up">▲</span>' : r.then - r.now >= 0.05 ? ' <span class="pg-change down">▼</span>' : '';
@@ -141,6 +141,64 @@ function weakHtml(hist) {
   <p class="hint">First-try rate on your latest 20 of each. ${rows.some((r) => r.then !== null) ? 'The thin mark is your first 20.' : 'After 40 of a kind, your first 20 show as a thin mark to compare.'}</p>`;
 }
 
+/** Weakness map: every weakness as a tile, coloured by first-try rate on the latest 20 (all of them, tried or not). */
+function mapHtml(hist) {
+  const rows = Object.fromEntries(weakRows(hist).map((r) => [r.w, r]));
+  const band = (v) => (v >= 0.75 ? ['strong', 'Strong'] : v >= 0.5 ? ['mid', 'Getting there'] : ['weak', 'Needs work']);
+  return `<ul class="wmap">${Object.entries(WEAKNESSES).map(([id, w]) => {
+    const r = rows[id];
+    const [cls, word] = r ? band(r.now) : ['none', 'Not tried yet'];
+    return `<li><a class="wmap-tile ${cls}" href="#puzzles-theme-${id}" title="${w.text}">
+      <span class="wmap-name">${w.name}</span>
+      <span class="wmap-val">${r ? `<strong>${pct(r.now)}</strong> ` : ''}${word}</span></a></li>`;
+  }).join('')}</ul>
+  <p class="hint">First-try rate on your latest 20 of each kind. Tap one to practise it.</p>`;
+}
+
+/** The last 7 days against the 7 before: the weekly report card. Returns { html, text } (text is for sharing). */
+export function weekReport(data) {
+  const hist = data.history || {};
+  const days = (from, n) => Array.from({ length: n }, (_, i) => dayKey(Date.now() - (from + i) * DAY));
+  const sum = (keys) => {
+    let p = 0; let t = 0; let d = 0; let trained = 0; let c = 0; let n = 0; let best = null;
+    const rs = [];
+    for (const k of keys) {
+      const h = hist[k];
+      if (!h) continue;
+      p += h.p || 0; t += h.t || 0; d += h.d || 0;
+      if (units(h) > 0) trained++;
+      if (!best || units(h) > units(hist[best])) best = k;
+      for (const [dc, dn] of Object.values(h.w || {})) { c += dc; n += dn; }
+      if (h.r) rs.push([k, h.r]);
+    }
+    return { p, t, d, trained, first: n ? c / n : null, best, rs: rs.sort() };
+  };
+  const now = sum(days(0, 7));
+  const prev = sum(days(7, 7));
+  const rs = now.rs;
+  const before = prev.rs.length ? prev.rs[prev.rs.length - 1][1] : rs.length ? rs[0][1] : null;
+  const rating = rs.length ? rs[rs.length - 1][1] : null;
+  const change = rating !== null && before !== null ? rating - before : null;
+  const weak = weakRows(hist)[0];
+  const weakName = weak ? (WEAKNESSES[weak.w] || {}).name : null;
+  const goal = now.trained < 4 ? `Train on 5 days next week (you trained on ${now.trained}).`
+    : weak && weak.now < 0.75 ? `Lift ${weakName} to ${pct(Math.min(0.95, Math.ceil((weak.now + 0.1) * 20) / 20))} first try.`
+    : `Keep it going: ${Math.max(now.p + 10, 30)} puzzles next week.`;
+  const vs = (a, b) => (b ? (a > b ? ' <span class="pg-change up">▲</span>' : a < b ? ' <span class="pg-change down">▼</span>' : '') : '');
+  const html = `
+    <dl class="wk-stats">
+      <div><dt>Days trained</dt><dd><strong>${now.trained}</strong> of 7${vs(now.trained, prev.trained)}</dd></div>
+      <div><dt>Puzzles solved</dt><dd><strong>${now.p}</strong>${vs(now.p, prev.p)}</dd></div>
+      <div><dt>First try</dt><dd><strong>${now.first === null ? '–' : pct(now.first)}</strong>${now.first !== null && prev.first !== null ? vs(now.first, prev.first) : ''}</dd></div>
+      <div><dt>Puzzle rating</dt><dd><strong>${rating === null ? '–' : rating}</strong>${change ? ` <span class="pg-change ${change > 0 ? 'up' : 'down'}">${change > 0 ? '▲ +' : '▼ '}${change}</span>` : ''}</dd></div>
+    </dl>
+    <p class="wk-line">${now.best ? `Best day: <strong>${fmtDay(now.best)}</strong>` : 'No training logged this week yet.'}${weakName ? ` · Weakest spot: <strong>${weakName}</strong>` : ''}</p>
+    <p class="wk-goal"><span aria-hidden="true">🎯</span> ${goal}</p>`;
+  const text = [`My chess week on Book Moves:`, `${now.trained} of 7 days trained`, `${now.p} puzzles solved${now.first === null ? '' : `, ${pct(now.first)} first try`}`,
+    rating === null ? '' : `Puzzle rating ${rating}${change ? ` (${change > 0 ? '+' : ''}${change})` : ''}`, `Next week: ${goal}`].filter(Boolean).join('\n');
+  return { html, text };
+}
+
 export function progressHtml(data, esc) {
   const hist = data.history || {};
   const st = streaks(hist);
@@ -151,6 +209,10 @@ export function progressHtml(data, esc) {
   <section class="progress" id="progress" aria-labelledby="pg-title">
     <h2 class="section-title" id="pg-title">Your progress</h2>
     <div class="pg-grid">
+      <div class="card pg-card pg-wide wk-card">
+        <div class="wk-head"><h3 class="label">Your week</h3><button class="btn small" type="button" data-act="share-week">Share my week</button></div>
+        ${weekReport(data).html}
+      </div>
       <div class="card pg-card pg-wide">
         <p class="pg-streak"><strong>${st.current ? `🔥 ${st.current}-day streak` : 'No streak yet: train today to start one'}</strong>
           <span class="hint">${st.days} day${st.days === 1 ? '' : 's'} trained · best streak ${st.best}</span></p>
@@ -161,8 +223,12 @@ export function progressHtml(data, esc) {
         <h3 class="label">Puzzle rating you're working at</h3>
         ${ratingHtml(hist, data)}
       </div>
+      <div class="card pg-card pg-wide">
+        <h3 class="label">Weakness map</h3>
+        ${mapHtml(hist)}
+      </div>
       <div class="card pg-card">
-        <h3 class="label">Weak spots: first-try rate</h3>
+        <h3 class="label">Weak spots: then and now</h3>
         ${weakHtml(hist)}
       </div>
       <div class="card pg-card">

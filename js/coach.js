@@ -397,7 +397,8 @@ export function createCoach(ctx) {
    * then the whole week folded away. Tasks on this site tick themselves when finished that day;
    * a chess.com game has a Mark done button.
    */
-  function planHtml(plan, manual) {
+  /** Who's done what today, shared by the plan and the goal ring in the top bar. Adds due reviews to today. */
+  function dayState(plan, manual) {
     const c = coach();
     const today = (new Date().getDay() + 6) % 7;
     const wk = weekStart() + (manual ? ':m' : '');
@@ -408,6 +409,29 @@ export function createCoach(ctx) {
     const dateOf = (i) => { const d = new Date(monday); d.setDate(monday.getDate() + i); return dayKey(d.getTime()); };
     const count = (i, t) => (t.track ? activityOn(getData(), dateOf(i))[t.track.key] || 0 : 0);
     const isDone = (i, j) => { const t = plan[i][j]; return Boolean(t.rest || ticked[`${i}-${j}`] || (t.track && count(i, t) >= t.track.n)); };
+    // Missed puzzles due again today join today's list (at the end, so ticks on other tasks keep their place).
+    const reviewDone = activityOn(getData(), dateOf(today))['puzzles:review'] || 0;
+    const reviewN = Math.min(10, dueIds(getData()).length + reviewDone);
+    if (reviewN && !plan[today].some((t) => t.href === '#puzzles-review')) {
+      plan[today] = [...plan[today], { text: `Review ${plural(reviewN, 'missed puzzle')}`, sub: 'puzzles you got wrong, back for another go', href: '#puzzles-review', track: { key: 'puzzles:review', n: reviewN }, mins: reviewN }];
+    }
+    return { c, today, wk, dateOf, count, isDone };
+  }
+
+  /** Today's plan: { done, total } of the tasks that aren't rest, or null with no plan yet. */
+  function todayProgress() {
+    const c = coach();
+    let plan;
+    let manual = false;
+    if (c.mode === 'manual' && c.manual) { plan = buildPlan(manualInputs(c.manual)); manual = true; } else if (c.report) plan = buildPlan(reportInputs(c.report));
+    else return null;
+    const st = dayState(plan, manual);
+    const tasks = plan[st.today].map((t, j) => ({ t, d: st.isDone(st.today, j) })).filter((x) => !x.t.rest);
+    return { done: tasks.filter((x) => x.d).length, total: tasks.length };
+  }
+
+  function planHtml(plan, manual) {
+    const { c, today, wk, dateOf, count, isDone } = dayState(plan, manual);
     let streak = 0;
     for (let i = today; i >= 0; i--) { if (plan[i].every((_, t) => isDone(i, t))) streak++; else if (i !== today) break; }
     const ops = plan.openings || [];
@@ -431,12 +455,6 @@ export function createCoach(ctx) {
           <span class="task-body"><span class="task-text">${esc(t.text)}</span>${!compact && t.sub ? `<span class="task-sub">${esc(t.sub)}</span>` : ''}</span>${countText}</a>${mark}</li>`;
     };
 
-    // Missed puzzles due again today join today's list (at the end, so ticks on other tasks keep their place).
-    const reviewDone = activityOn(getData(), dateOf(today))['puzzles:review'] || 0;
-    const reviewN = Math.min(10, dueIds(getData()).length + reviewDone);
-    if (reviewN && !plan[today].some((t) => t.href === '#puzzles-review')) {
-      plan[today] = [...plan[today], { text: `Review ${plural(reviewN, 'missed puzzle')}`, sub: 'puzzles you got wrong, back for another go', href: '#puzzles-review', track: { key: 'puzzles:review', n: reviewN }, mins: reviewN }];
-    }
     const tasks = plan[today];
     const goals = Object.fromEntries(tasks.filter((t) => t.track && t.track.key.startsWith('puzzles:')).map((t) => [t.track.key, t.track.n]));
     const goalDay = dateOf(today);
@@ -1256,5 +1274,5 @@ Keep it in plain words and only use figures from my games.`;
     }
   });
 
-  return { render, cleanup: () => { stopEngine(); } };
+  return { render, todayProgress, cleanup: () => { stopEngine(); } };
 }
