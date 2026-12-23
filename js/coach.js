@@ -306,7 +306,8 @@ export function createCoach(ctx) {
     const n = (re) => Object.entries(kinds).filter(([k]) => re.test(k)).reduce((a, [, v]) => a + v, 0);
     const has = (...ids) => ids.filter((x) => picked.includes(x)).length * 5;
     const score = {
-      threat: n(/allowed|left a piece undefended|opponent's check/) + has('hanging', 'king', 'quick'),
+      threat: n(/left a piece undefended|opponent's check/) + has('hanging', 'quick'),
+      defend: n(/allowed/) + has('king'),
       judge: n(/moved a piece where/) + has('rushing', 'trapped'),
       plan: n(/stronger plan/) + has('overload', 'guard'),
       winning: has('convert'),
@@ -379,6 +380,7 @@ export function createCoach(ctx) {
       judge: { text: 'Good move or blunder? One round', sub: 'check a move before you play it', n: 10, mins: 5 },
       plan: { text: 'Plan finder: 5 positions', sub: 'choose the plan in quiet positions', n: 5, mins: 6 },
       winning: { text: "Who's winning? 10 pairs", sub: 'judge a position at a glance', n: 10, mins: 5 },
+      defend: { text: 'Find the defence: 5 positions', sub: 'only one move holds', n: 5, mins: 6 },
       blind: { text: 'Blindfold boards: 5 positions', sub: 'see the board without the pieces', n: 5, mins: 6 },
     };
     const think = (id) => ({ ...THINK_TASKS[id], href: `#drill-${id}`, track: { key: `think:${id}`, n: THINK_TASKS[id].n } });
@@ -392,7 +394,8 @@ export function createCoach(ctx) {
       [mist(5), drillFor(t1)],
       [opTask(weak[1] || weak[0], true), think(g1)],
       [theme(t2, 10), play(), analyseTask()],
-      [mist(5), opTask(weak[2] || weak[0]), inp.blindfold ? think('blind') : drillFor(t2 === t1 ? t3 : t2)],
+      // Friday: Find the defence in place of plain puzzles (no own-game mistakes yet), unless it's already in the week.
+      [!inp.mistakes && ![g1, g2].includes('defend') ? think('defend') : mist(5), opTask(weak[2] || weak[0]), inp.blindfold ? think('blind') : drillFor(t2 === t1 ? t3 : t2)],
       [play(), analyseTask(), inp.convert ? { text: 'Convert 2 winning positions', sub: 'Win it from here, against Stockfish', href: '#drill-convert', track: { key: 'drill:convert', n: 2 }, mins: 10 } : think(g2)],
       [opTask(null), { text: 'Rest day', sub: 'optional: one game of Guess the move', href: '#drill-guess', rest: true }],
     ];
