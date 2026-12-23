@@ -943,3 +943,47 @@ button.back.linklike { background: none; border: 0; padding: 0; cursor: pointer;
 .start-btn { margin-top: 4px; justify-self: start; }
 .today-done { margin: 4px 0 0; font-weight: 600; color: var(--good); }
 .plan-task .tickbox-input { margin: 1px 0 0; }
+
+/* My Coach: the Today card, with the whole week folded away underneath */
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+button.linklike { background: none; border: 0; padding: 0; cursor: pointer; font: inherit; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.today-card { margin-top: 16px; padding: 16px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--surface); box-shadow: inset 4px 0 0 var(--accent); display: grid; gap: 12px; }
+.today-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.today-top .section-title { margin: 0; }
+.streak { font-size: 0.85rem; font-weight: 600; }
+.today-focus { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--bg); font-size: 0.88rem; line-height: 1.4; }
+.tasks { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.task { display: flex; align-items: center; gap: 8px; }
+.task-link { flex: 1; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 12px; padding: 6px 4px; border-radius: 8px; color: var(--ink); text-decoration: none; }
+.task-link:hover, .task-link:focus-visible { background: var(--bg); }
+.task-body { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.task-text { font-weight: 600; line-height: 1.3; }
+.task-sub { font-size: 0.8rem; color: var(--muted); }
+.task-count { font-size: 0.82rem; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.task.done .task-text { color: var(--muted); text-decoration: line-through; font-weight: 500; }
+.task.rest .task-text { font-weight: 500; }
+/* A ring that fills as you go: 3 of 10 puzzles is 30% of the ring */
+.ring { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 0.8rem; font-weight: 700; color: var(--surface);
+  background: conic-gradient(var(--good) var(--p, 0%), transparent 0); box-shadow: inset 0 0 0 2px var(--muted); }
+.ring::after { content: ''; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); }
+.ring.done { background: var(--good); box-shadow: none; }
+.ring.done::after, .ring.rest::after { display: none; }
+.ring.rest { box-shadow: inset 0 0 0 2px var(--line); background: none; }
+.today-card .start-btn { justify-self: stretch; text-align: center; min-height: 48px; display: grid; place-items: center; font-size: 1rem; }
+.today-done { margin: 0; font-weight: 600; color: var(--good); }
+.today-meta { margin: -4px 0 0; }
+.op-lines { margin-top: 12px; display: grid; gap: 6px; }
+.op-line { margin: 0; font-size: 0.9rem; line-height: 1.6; }
+.op-line .label { margin-right: 6px; }
+details.week, details.about-plan { margin-top: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: 0 14px; }
+details.week > summary, details.about-plan > summary { cursor: pointer; padding: 12px 0; font-weight: 600; min-height: 44px; box-sizing: border-box; }
+details.week[open], details.about-plan[open] { padding-bottom: 12px; }
+details.about-plan p { margin: 0 0 8px; }
+.week-grid { list-style: none; margin: 0 0 8px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 8px; }
+.week-day { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.week-day.today { border-color: var(--accent); }
+.week-day .plan-name { margin: 0 0 4px; }
+.week-day.past .task-text { color: var(--muted); }
+.week-day .task-link { min-height: 40px; padding: 4px 2px; }
+.week-day .task-text { font-size: 0.86rem; font-weight: 500; }
+@media (min-width: 700px) { .today-card .start-btn { justify-self: start; min-width: 320px; padding: 0 24px; } }
