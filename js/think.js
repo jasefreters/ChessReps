@@ -21,6 +21,9 @@ export const THINK = {
   blind: { name: 'Blindfold boards', text: 'Study a position, then the pieces vanish. Answer questions about it from memory. Builds the board vision that stops blunders.' },
   guess: { name: 'Guess the move', text: "Play through a strong player's game from their side. Match their move or find one just as good." },
   plan: { name: 'Plan finder', text: 'A quiet position with no tactics. Three plans: pick the one Stockfish backs.' },
+  defend: { name: 'Find the defence', text: "Puzzles in reverse: you're under attack and only one move holds. Find it." },
+  count: { name: 'Count the trades', text: 'Pieces get taken on one square, back and forth. Who comes out ahead? Count it, then watch it play out.' },
+  race: { name: 'Endgame races', text: 'Checkmate with a queen or rook against Stockfish within a set number of moves. Fewer spare moves each level.' },
 };
 
 const PLAN_NAMES = {
@@ -40,7 +43,7 @@ const fmt = (v) => (Math.abs(v) >= 2900 ? (v > 0 ? 'winning (mate)' : 'lost (mat
 const san = (fen, u) => { try { return new Chess(fen).move(uci(u)).san; } catch { return u; } };
 
 /** Max level for each game; you go up after 3 right in a row and down after 2 wrong in a row. */
-const MAX = { threat: 3, winning: 7, judge: 3, blind: 5, guess: 1, plan: 2 };
+const MAX = { threat: 3, winning: 7, judge: 3, blind: 5, guess: 1, plan: 2, defend: 2, count: 5, race: 5 };
 const GAPS = [0, 700, 450, 300, 200, 130, 80, 50]; // Who's winning: the smallest gap at each level (centipawns)
 const BLIND = [null, { n: 7, secs: 10 }, { n: 10, secs: 8 }, { n: 14, secs: 7 }, { n: 20, secs: 6 }, { n: 32, secs: 5 }];
 
@@ -51,7 +54,7 @@ function loadThink() {
       .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
       .then((d) => ({
         pos: d.pos.map(([fen, best, s, alt, altS, thr, thrS]) => ({ fen, best, s, alt, altS, thr, thrS, turn: fen.split(' ')[1] })),
-        plans: d.plans, games: d.games,
+        plans: d.plans, games: d.games, defend: (d.defend || []).map(([fen, best, s, second]) => ({ fen, best, s, second, turn: fen.split(' ')[1] })),
       }))
       .catch((err) => { dataPromise = null; throw err; });
   }
@@ -169,7 +172,7 @@ export function createThink(ctx) {
     if (!s) return;
     if (s.tick) clearInterval(s.tick);
     if (s.timer) clearTimeout(s.timer);
-    ({ threat: nextThreat, winning: nextWinning, judge: nextJudge, blind: nextBlind, guess: nextGuess, plan: nextPlan })[s.kind]();
+    ({ threat: nextThreat, winning: nextWinning, judge: nextJudge, blind: nextBlind, guess: nextGuess, plan: nextPlan, defend: nextDefend, count: nextCount, race: nextRace })[s.kind]();
   }
 
   const fresh = (list) => {
@@ -604,6 +607,273 @@ export function createThink(ctx) {
     panel(body);
   }
 
+  // ------------------------------------------------------------ Find the defence
+
+  function nextDefend() {
+    const pool = s.data.defend.filter((p) => level('defend') > 1 || p.s - p.second >= 350);
+    const p = pick(fresh(pool.length ? pool : s.data.defend));
+    s.seen.add(p.fen);
+    s.item = { ...p };
+    s.answered = false;
+    s.checking = false;
+    const b = new Board(document.getElementById('board'), {
+      canMove: (c) => Boolean(s && !s.answered && !s.checking && c === s.item.turn),
+      onMove: defendMove,
+    });
+    boards = [b];
+    b.setOrientation(p.turn);
+    b.setGame(new Chess(p.fen));
+    defendPanel();
+  }
+
+  function defendPanel(result = null) {
+    const it = s.item;
+    let body;
+    if (!result) {
+      body = status('ask', `You're ${colorName(it.turn)}, under attack`, 'Only one move holds the position. First work out what your opponent is threatening, then find the defence.')
+        + (s.checking ? '<p class="loading">Stockfish is checking…</p>' : '<div class="row dock-actions"><button class="btn ghost" type="button" data-tk="defend-show">Show me</button></div>');
+    } else {
+      const best = san(it.fen, it.best);
+      body = status(result.ok ? 'good' : 'bad', result.ok ? `${esc(result.san || best)} holds` : result.shown ? `The defence: ${esc(best)}` : `${esc(result.san)} doesn't hold`,
+        result.ok ? `Stockfish: ${fmt(result.v)} for you. Every other move loses at least ${((it.s - it.second) / 100).toFixed(1)} pawns more.`
+          : `${result.san ? `After ${esc(result.san)}: ${fmt(result.v)} for you. ` : ''}${esc(best)} keeps it at ${fmt(it.s)}; the next best move gets ${fmt(it.second)}.`) + nextBtn();
+    }
+    panel(body);
+  }
+
+  async function defendMove(m) {
+    if (!s || s.answered || s.checking) return false;
+    const it = s.item;
+    const c = new Chess(it.fen);
+    let mv;
+    try { mv = c.move(m); } catch { return false; }
+    boards[0].setGame(c, { from: mv.from, to: mv.to });
+    const u = ucis(mv);
+    let v = it.s;
+    let ok = u === it.best;
+    if (!ok) {
+      s.checking = true;
+      defendPanel();
+      const my = token;
+      const r = await analyse(it.fen, { depth: 12, movetime: 600, searchmoves: [u] });
+      if (my !== token || !s) return true;
+      s.checking = false;
+      v = sc(r);
+      ok = v >= it.s - 60;
+    }
+    finishDefend({ ok, san: mv.san, v });
+    return true;
+  }
+
+  function finishDefend(result) {
+    const it = s.item;
+    s.answered = true;
+    s.tried++;
+    if (result.ok) s.right++;
+    score('defend', result.ok);
+    boards[0].setGame(new Chess(it.fen));
+    boards[0].setArrows([{ ...uci(it.best), kind: 'main' }, ...(result.ok || !result.san ? [] : [{ ...uci(ucis(new Chess(it.fen).move(result.san))), kind: 'answer' }])]);
+    defendPanel(result);
+  }
+
+  // ------------------------------------------------------------ Count the trades
+
+  /** Everything that can take on `sq` does, cheapest piece first, until nothing can. */
+  function exchange(fen, sq) {
+    const c = new Chess(fen);
+    const seq = [];
+    for (let i = 0; i < 12; i++) {
+      const caps = c.moves({ verbose: true }).filter((m) => m.to === sq && m.captured);
+      if (!caps.length) break;
+      caps.sort((a, b) => V[a.piece] - V[b.piece] || (b.promotion === 'q') - (a.promotion === 'q'));
+      const m = c.move(caps[0]);
+      seq.push(m);
+    }
+    return seq;
+  }
+
+  const COUNT = [null, { len: [2, 3], watch: true, ms: 1000 }, { len: [3, 4], watch: true, ms: 800 }, { len: [2, 4], watch: false, ms: 700 }, { len: [4, 6], watch: false, ms: 600 }, { len: [5, 12], watch: false, ms: 500 }];
+
+  function nextCount() {
+    const L = COUNT[level('count')];
+    let item = null;
+    for (let tries = 0; tries < 300 && !item; tries++) {
+      const p = pick(s.data.pos);
+      if (s.seen.has(p.fen)) continue;
+      const c = new Chess(p.fen);
+      if (c.inCheck()) continue;
+      const targets = [...new Set(c.moves({ verbose: true }).filter((m) => m.captured && m.captured !== 'k').map((m) => m.to))];
+      for (const sq of shuffle(targets)) {
+        const seq = exchange(p.fen, sq);
+        if (seq.length < L.len[0] || seq.length > L.len[1]) continue;
+        let net = 0;
+        for (const m of seq) net += (m.color === 'w' ? 1 : -1) * (V[m.captured] + (m.promotion ? V[m.promotion] - 1 : 0));
+        item = { fen: p.fen, sq, seq, net, turn: p.turn };
+        break;
+      }
+      s.seen.add(p.fen);
+    }
+    s.item = item;
+    s.answered = false;
+    const b = new Board(document.getElementById('board'));
+    boards = [b];
+    b.setOrientation('w');
+    b.setGame(new Chess(item.fen));
+    b.mark(item.sq, 'hint');
+    if (L.watch) playTrades(() => { s.item.watched = true; countPanel(); });
+    countPanel();
+  }
+
+  function playTrades(done) {
+    const it = s.item;
+    const L = COUNT[level('count')];
+    const c = new Chess(it.fen);
+    const my = token;
+    it.playing = true;
+    let i = 0;
+    const step = () => {
+      if (my !== token || !s) return;
+      if (i >= it.seq.length) { it.playing = false; done(); return; }
+      const m = c.move(it.seq[i].san);
+      boards[0].setGame(c, { from: m.from, to: m.to });
+      boards[0].mark(it.sq, 'hint');
+      i++;
+      s.timer = setTimeout(step, L.ms);
+    };
+    s.timer = setTimeout(step, 600);
+  }
+
+  const verdict = (net) => (net > 0 ? 'White' : net < 0 ? 'Black' : 'Level');
+
+  function countPanel(choice = null) {
+    const it = s.item;
+    const L = COUNT[level('count')];
+    let body;
+    if (choice === null) {
+      if (L.watch && !it.watched) body = status('ask', 'Watch the trades on the marked square', `${colorName(it.turn)} takes first. Count what each side wins.`) + '<p class="loading">Playing…</p>';
+      else {
+        body = status('ask', L.watch ? 'Who came out ahead?' : 'Who comes out ahead?',
+          L.watch ? 'Count what each side took.' : `${colorName(it.turn)} takes first on the marked square, then every piece that can take there does, cheapest first. Work it out before you watch.`)
+          + `<div class="tk-opts tk-three">${['White', 'Black', 'Level'].map((v) => `<button class="btn" type="button" data-tk="count" data-v="${v}">${v === 'Level' ? 'Even trade' : `${v} wins material`}</button>`).join('')}</div>`;
+      }
+    } else {
+      const ok = choice === verdict(it.net);
+      const line = it.seq.map((m) => m.san).join(' ');
+      const w = it.seq.filter((m) => m.color === 'w').reduce((a, m) => a + V[m.captured], 0);
+      const bl = it.seq.filter((m) => m.color === 'b').reduce((a, m) => a + V[m.captured], 0);
+      body = status(ok ? 'good' : 'bad', ok ? 'Right' : 'Not quite', `${esc(line)}. White takes ${w} point${w === 1 ? '' : 's'}, Black takes ${bl}: ${it.net === 0 ? 'an even trade' : `${verdict(it.net)} is ${Math.abs(it.net)} ahead`}.`)
+        + (it.playing ? '<p class="loading">Playing it out…</p>' : nextBtn());
+    }
+    panel(`<p class="tk-clock">${it.seq.length} captures · ${L.watch ? 'watch, then answer' : 'answer, then watch'}</p>${body}`);
+  }
+
+  // ------------------------------------------------------------ Endgame races
+
+  const RACE = [null, { piece: 'Q', slack: (p) => Math.max(p * 2, p + 6) }, { piece: 'Q', slack: (p) => p + 3 }, { piece: 'R', slack: (p) => Math.ceil(p * 1.6) + 2 }, { piece: 'R', slack: (p) => p + 3 }, { piece: 'R', slack: (p) => p + 1 }];
+
+  function randomMatePosition(piece) {
+    const sqs = [];
+    for (const f of 'abcdefgh') for (const r of '12345678') sqs.push(f + r);
+    for (;;) {
+      const [wk, wp, bk] = shuffle(sqs.slice()).slice(0, 3);
+      const d = (a, b) => Math.max(Math.abs(a.charCodeAt(0) - b.charCodeAt(0)), Math.abs(a[1] - b[1]));
+      if (d(wk, bk) < 2) continue;
+      const c = new Chess();
+      c.clear();
+      c.put({ type: 'k', color: 'w' }, wk);
+      c.put({ type: piece.toLowerCase(), color: 'w' }, wp);
+      c.put({ type: 'k', color: 'b' }, bk);
+      // Black mustn't be in check (it's White's move), and the piece mustn't be hanging.
+      const fen = c.fen().replace(' b ', ' w ');
+      let g;
+      try { g = new Chess(fen); } catch { continue; }
+      const asBlack = new Chess(fen.replace(' w ', ' b '));
+      if (asBlack.inCheck() || g.isGameOver()) continue;
+      if (d(wp, bk) <= 1 && d(wp, wk) > 1) continue;
+      return fen;
+    }
+  }
+
+  async function nextRace() {
+    const L = RACE[level('race')];
+    const my = token;
+    panel(status('ask', 'Setting up a race…', 'Stockfish is working out the fastest mate.'));
+    let fen;
+    let par = null;
+    for (let tries = 0; tries < 6 && !par; tries++) {
+      fen = randomMatePosition(L.piece);
+      const a = await analyse(fen, { movetime: L.piece === 'Q' ? 1500 : 3000 });
+      if (my !== token || !s) return;
+      if (a.mate && a.mate > 0 && a.mate >= (L.piece === 'Q' ? 5 : 9)) par = a.mate;
+    }
+    if (!par) { panel(status('bad', "Couldn't set up a race", 'Try again.') + nextBtn('Try again')); return; }
+    const c = new Chess(fen);
+    s.item = { fen, par, limit: L.slack(par), c, moves: 0, done: false, busy: false, result: null };
+    const b = new Board(document.getElementById('board'), {
+      canMove: (col) => Boolean(s && s.item && !s.item.done && !s.item.busy && col === 'w'),
+      onMove: raceMove,
+    });
+    boards = [b];
+    b.setOrientation('w');
+    b.setGame(c);
+    racePanel();
+  }
+
+  function racePanel() {
+    const it = s.item;
+    const L = RACE[level('race')];
+    const left = it.limit - it.moves;
+    let body;
+    if (it.done) {
+      const r = it.result;
+      body = status(r.ok ? 'good' : 'bad', r.title, r.text) + nextBtn(r.ok ? 'Next race' : 'Try another');
+    } else {
+      body = status('ask', `Mate in ${it.limit} moves or fewer`, `${L.piece === 'Q' ? 'Queen' : 'Rook'} and king against a king. Stockfish's fastest mate is ${it.par}. Push the king to the edge, and leave it a square until the mate.`)
+        + (it.busy ? '<p class="loading">Stockfish is moving…</p>' : '');
+    }
+    panel(`<p class="tk-clock tk-race-count"><strong>${it.moves}</strong> of ${it.limit} moves used${it.done ? '' : ` · ${left} left`}</p>
+      <div class="bar drill-clock" aria-hidden="true"><span style="width:${(Math.max(0, left) / it.limit) * 100}%"></span></div>${body}`);
+  }
+
+  function endRace(ok, title, text) {
+    const it = s.item;
+    it.done = true;
+    it.busy = false;
+    it.result = { ok, title, text };
+    s.tried++;
+    if (ok) s.right++;
+    const r = rec('race');
+    if (ok) { r.won = (r.won || 0) + 1; r.bestWon = Math.max(r.bestWon || 0, level('race')); }
+    score('race', ok);
+    racePanel();
+  }
+
+  function raceMove(m) {
+    const it = s && s.item;
+    if (!it || it.done || it.busy) return false;
+    let mv;
+    try { mv = it.c.move(m); } catch { return false; }
+    it.moves++;
+    boards[0].setGame(it.c, { from: mv.from, to: mv.to });
+    if (it.c.isCheckmate()) { endRace(true, `Checkmate in ${it.moves}`, it.moves <= it.par ? "As fast as Stockfish. That's perfect technique." : `${it.moves - it.par} more than the fastest. Inside the limit, so it counts.`); return true; }
+    if (it.c.isStalemate()) { endRace(false, 'Stalemate', 'The king had no moves but was not in check, so it is a draw. Always leave it a square until the mate.'); return true; }
+    if (it.c.isDraw()) { endRace(false, 'A draw', 'The position repeated or there is no longer enough to mate.'); return true; }
+    if (it.moves >= it.limit) { endRace(false, 'Out of moves', `No mate within ${it.limit}. Box the king in step by step: each move should take a square away from it.`); return true; }
+    it.busy = true;
+    racePanel();
+    const my = token;
+    analyse(it.c.fen(), { depth: 10, movetime: 250 }).then((a) => {
+      if (my !== token || !s || !a.best) return;
+      const r = it.c.move(uci(a.best));
+      boards[0].setGame(it.c, { from: r.from, to: r.to });
+      it.busy = false;
+      if (r.captured) { endRace(false, `The king took your ${NAME[r.captured]}`, 'Keep your piece protected by your king, or far from theirs.'); return; }
+      if (it.c.isDraw()) { endRace(false, 'A draw', 'There is no longer enough to mate.'); return; }
+      racePanel();
+    });
+    return true;
+  }
+
   // ------------------------------------------------------------ clicks
 
   app.addEventListener('click', (e) => {
@@ -627,6 +897,12 @@ export function createThink(ctx) {
       const ok = (v === 'good') === s.item.good;
       s.tried++;
       if (ok) { s.right++; s.roundRight++; }
+      if (s.tried % 10 === 0) {
+        const r = rec('judge');
+        const ms = Date.now() - s.start;
+        const b = r.bestRound;
+        if (!b || s.roundRight > b.right || (s.roundRight === b.right && ms < b.ms)) r.bestRound = { right: s.roundRight, ms };
+      }
       score('judge', ok);
       if (!ok || !s.item.good) boards[0].setArrows([{ ...uci(s.item.move), kind: s.item.good ? 'learn' : 'answer' }, ...(s.item.good ? [] : [{ ...uci(s.item.p.best), kind: 'main' }])]);
       if (s.tried % 10 === 0) clearInterval(s.tick);
@@ -634,6 +910,18 @@ export function createThink(ctx) {
     }
     if (act === 'blind-hide' && s.kind === 'blind' && s.item.phase === 'look') return hideBlind();
     if (act === 'blind-ans' && s.kind === 'blind' && s.item.phase === 'ask') return blindAnswer(el.dataset.v);
+    if (act === 'defend-show' && s.kind === 'defend' && !s.answered && !s.checking) return finishDefend({ ok: false, shown: true, v: s.item.s });
+    if (act === 'count' && s.kind === 'count' && !s.answered && !s.item.playing) {
+      const v = el.dataset.v;
+      const ok = v === verdict(s.item.net);
+      const watched = COUNT[level('count')].watch && s.item.watched; // before the level can change
+      s.answered = true;
+      s.tried++;
+      if (ok) s.right++;
+      score('count', ok);
+      if (!watched) { boards[0].setGame(new Chess(s.item.fen)); playTrades(() => countPanel(v)); }
+      return countPanel(v);
+    }
     if (act === 'plan' && s.kind === 'plan' && !s.answered) {
       const i = Number(el.dataset.i);
       s.answered = true;

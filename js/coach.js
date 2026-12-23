@@ -497,7 +497,8 @@ export function createCoach(ctx) {
     const startBtn = next < 0
       ? `<p class="today-done">${real.length ? 'Done for today ✓ See you tomorrow.' : 'Rest day. See you tomorrow.'}</p>`
       : `<a class="btn primary start-btn" href="${esc(tasks[next].href || '#coach')}" ${ext(tasks[next].href)}>${started ? `Next: ${esc(tasks[next].text)} →` : "Start today's training →"}</a>
-        <a class="btn ghost quick-btn" href="#quick">Only got 5 minutes?</a>`;
+        <a class="btn ghost quick-btn" href="#quick">Only got 5 minutes?</a>
+        <a class="btn ghost quick-btn" href="#warmup">Warm up before a game (3 min)</a>`;
 
     const opLine = ops.length ? `<div class="op-lines">${ops.map((o) => {
       const r = repForOpening(o);
@@ -657,6 +658,171 @@ export function createCoach(ctx) {
     }
     c.mistakeStats = stats;
     return found;
+  }
+
+  // ------------------------------------------------------------ monthly rating goal
+
+  // c.goal = { cls: 'Rapid', start, target, set: ms, due: ms, latest: { rating, at } | null, reached: ms | null }
+  // The current rating is the newer of the last scan (or stats file) and one typed in by hand.
+  const CLASSES = ['Rapid', 'Blitz', 'Bullet', 'Daily'];
+  let goalEditing = false;
+  function knownRatings() {
+    const c = coach();
+    const src = c.mode === 'manual' && c.manual ? { r: c.manual.ratings || {}, at: c.manual.at || 0 } : c.report ? { r: c.report.ratings || {}, at: c.report.at || 0 } : { r: {}, at: 0 };
+    return src;
+  }
+  function currentRating(goal) {
+    const src = knownRatings();
+    const fromScan = src.r[goal.cls] ? { rating: src.r[goal.cls], at: src.at } : null;
+    const l = goal.latest;
+    if (l && (!fromScan || l.at >= fromScan.at)) return l.rating;
+    return fromScan ? fromScan.rating : goal.start;
+  }
+
+  function goalHtml() {
+    const c = coach();
+    const g = c.goal;
+    const src = knownRatings();
+    if (!g || goalEditing) {
+      const cls = (g && g.cls) || CLASSES.find((k) => src.r[k]) || 'Rapid';
+      const now = src.r[cls] || '';
+      return `
+      <section class="card goal" id="coach-goal" aria-labelledby="goal-title">
+        <h2 class="label" id="goal-title">My rating goal for this month</h2>
+        <form id="goal-form" class="goal-form">
+          <label>Time control<select name="cls">${CLASSES.map((k) => `<option ${k === cls ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+          <label>Rating now<input name="now" type="number" min="100" max="3500" required value="${esc(String(now))}"></label>
+          <label>Goal<input name="target" type="number" min="100" max="3500" required value="${now ? Number(now) + 50 : ''}"></label>
+          <button class="btn primary" type="submit">Set goal</button>
+          ${g ? '<button class="btn ghost" type="button" data-coach="goal-cancel">Cancel</button>' : ''}
+        </form>
+        <p class="hint">A month is long enough for about 50 points with steady training.</p>
+      </section>`;
+    }
+    const cur = currentRating(g);
+    const span = Math.max(1, g.target - g.start);
+    const frac = Math.max(0, Math.min(1, (cur - g.start) / span));
+    const days = Math.ceil((g.due - Date.now()) / 864e5);
+    const done = cur >= g.target;
+    if (done && !g.reached) { g.reached = Date.now(); setTimeout(() => toast(`🎯 Goal reached: ${g.cls} ${cur}`), 600); persist(); }
+    return `
+    <section class="card goal" id="coach-goal" aria-labelledby="goal-title">
+      <div class="goal-head"><h2 class="label" id="goal-title">My rating goal: ${esc(g.cls)} ${g.target}</h2>
+        <button class="btn small ghost" type="button" data-coach="goal-edit">Change</button></div>
+      <p class="goal-now"><strong>${cur}</strong> <span class="hint">${cur >= g.start ? '+' : '−'}${Math.abs(cur - g.start)} since ${new Date(g.set).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} · ${done ? 'goal reached 🎉' : `${g.target - cur} to go`}</span></p>
+      <div class="goal-bar" role="img" aria-label="${cur} of ${g.target}, started at ${g.start}"><span style="width:${(frac * 100).toFixed(0)}%"></span></div>
+      <p class="goal-ends hint"><span>${g.start}</span><span>${days > 0 ? `${days} day${days === 1 ? '' : 's'} left` : 'Month over: set a new goal?'}</span><span>${g.target}</span></p>
+      <form id="goal-update" class="row goal-update">
+        <label class="visually-hidden" for="goal-latest">Your ${esc(g.cls)} rating now</label>
+        <input id="goal-latest" name="rating" type="number" min="100" max="3500" placeholder="Rating now" required>
+        <button class="btn small" type="submit">Update</button>
+      </form>
+      <p class="hint">Updates by itself each time you scan your games, or type your rating in.</p>
+    </section>`;
+  }
+
+  // ------------------------------------------------------------ where you left your openings
+
+  /**
+   * Compare this visit's scanned games with your Coach repertoires: where you played something else
+   * ('you'), or your opponent played a move your repertoire has no answer to ('them'). Saved as
+   * c.bookLeaks = { at, reps, items: [...] }, the most common first.
+   */
+  function findLeaks(list) {
+    const c = coach();
+    const reps = getData().repertoires.filter((r) => String(r.presetId || '').startsWith('coach:'));
+    const sig = reps.map((r) => `${r.id}:${Object.keys(r.nodes).length}`).join(',');
+    if (!reps.length || (c.bookLeaks && c.bookLeaks.sig === sig && c.bookLeaks.at >= ((c.report || {}).at || 0))) return;
+    const found = new Map();
+    for (const g of list) {
+      parseGame(g);
+      let best = null;
+      for (const rep of reps.filter((r) => r.color === g.color)) {
+        const b = new Chess();
+        let key = R.posKey(b.fen());
+        let leak = null;
+        let i = 0;
+        for (; i < Math.min(g.moves.length, 30); i++) {
+          const edges = R.edges(rep, key);
+          if (!edges.length) break; // the line ends here: that's fine
+          const mine = R.sideToMove(key) === rep.color;
+          const san = g.moves[i];
+          const hit = edges.find(([s]) => s === san);
+          if (!hit) {
+            if (i >= 2 && mine) leak = { kind: 'you', key, fen: b.fen(), played: san, book: edges.map(([s]) => s) };
+            else if (i >= 2 && g.moves[i + 1]) {
+              const pkey = key;
+              const pfen = b.fen();
+              b.move(san);
+              leak = { kind: 'them', pkey, pfen, key: R.posKey(b.fen()), fen: b.fen(), after: san, played: g.moves[i + 1] };
+            }
+            break;
+          }
+          b.move(san);
+          key = hit[1].to;
+        }
+        if (leak && (!best || i > best.ply)) best = { ...leak, ply: i, repId: rep.id, url: g.url };
+      }
+      if (!best) continue;
+      const id = `${best.repId}|${best.key}|${best.kind}|${best.kind === 'you' ? best.played : ''}`;
+      const x = found.get(id) || { ...best, n: 0 };
+      x.n++;
+      found.set(id, x);
+    }
+    c.bookLeaks = { at: Date.now(), sig, items: [...found.values()].sort((a, b) => b.n - a.n || a.ply - b.ply).slice(0, 6) };
+    persist();
+  }
+
+  function leaksHtml() {
+    const c = coach();
+    const L = c.bookLeaks;
+    if (!L) return '';
+    const data = getData();
+    const items = L.items.filter((x) => data.repertoires.some((r) => r.id === x.repId));
+    const moveNo = (x) => `move ${Math.floor(x.ply / 2) + 1}`;
+    return `
+    <section class="card leaks" id="coach-leaks" aria-labelledby="lk-title">
+      <h2 class="label" id="lk-title">Where you left your openings</h2>
+      ${items.length ? `<ul class="leak-list">${items.map((x, i) => {
+        const rep = data.repertoires.find((r) => r.id === x.repId);
+        const where = `${esc(rep.name)}, ${moveNo(x)} · ${x.n} game${x.n === 1 ? '' : 's'}`;
+        return x.kind === 'you'
+          ? `<li><p class="leak-where">${where}</p><p>You played <strong>${esc(x.played)}</strong>; your repertoire has <strong>${esc(x.book.join(' or '))}</strong>.</p>
+              <div class="row"><button class="btn small" type="button" data-coach="leak-practise" data-i="${i}">Practise this position</button></div></li>`
+          : `<li><p class="leak-where">${where}</p><p>After <strong>${esc(x.after)}</strong> your repertoire has no answer. You played <strong>${esc(x.played)}</strong>.</p>
+              <div class="row"><button class="btn small" type="button" data-coach="leak-add" data-i="${i}">Add Stockfish's move</button><button class="btn small ghost" type="button" data-coach="leak-mine" data-i="${i}">Add my move (${esc(x.played)})</button></div></li>`;
+      }).join('')}</ul>` : '<p class="hint">In your scanned games you stayed in your repertoire until it ran out. Nicely done.</p>'}
+      <p class="hint">From the games in your last scan, compared with your Coach openings.</p>
+    </section>`;
+  }
+
+  async function fixLeak(i, how) {
+    const c = coach();
+    const x = (c.bookLeaks || {}).items && c.bookLeaks.items[i];
+    const rep = x && getData().repertoires.find((r) => r.id === x.repId);
+    if (!rep) return;
+    if (how === 'practise') {
+      const card = rep.cards[x.key];
+      if (card && card.state !== 'new') card.due = Date.now();
+      persist();
+      location.hash = `#train-${rep.id}`;
+      return;
+    }
+    let san = x.played;
+    if (how === 'add') {
+      toast('Stockfish is choosing a move…');
+      const a = await analyse(x.fen, { depth: 14, movetime: 1500 });
+      if (!a.best) return;
+      san = new Chess(x.fen).move({ from: a.best.slice(0, 2), to: a.best.slice(2, 4), promotion: a.best[4] }).san;
+    }
+    if (x.kind === 'them') R.addMove(rep, x.pkey, new Chess(x.pfen).move(x.after)); // their move, so your answer is reachable
+    const b = new Chess(x.fen);
+    const mv = b.move(san);
+    R.addMove(rep, x.key, mv);
+    c.bookLeaks.items.splice(i, 1);
+    persist();
+    toast(`Added ${san} to ${rep.name}. It's in your next training.`);
+    render('coach-leaks');
   }
 
   // ------------------------------------------------------------ analyse my last game
@@ -1067,7 +1233,9 @@ Keep it in plain words and only use figures from my games.`;
         <p class="meta"><span>Level ${LEVELS.indexOf(inp.lvl) + 1} · ${inp.lvl.name}</span><button class="linklike" type="button" data-coach="manual-form" data-edit="1">Edit plan</button></p>
       </div></div>
       ${planHtml(plan, true)}
+      ${goalHtml()}
       ${lastGameHtml()}
+      ${leaksHtml()}
       ${progressHtml(getData(), esc)}
       ${backupCard()}
       <details class="about-plan">
@@ -1134,6 +1302,7 @@ Keep it in plain words and only use figures from my games.`;
 
   function renderReport() {
     const c = coach();
+    if (games) findLeaks(games);
     const rep = c.report;
     const a = rep.analysis;
     const plan = buildPlan(reportInputs(rep));
@@ -1205,7 +1374,9 @@ Keep it in plain words and only use figures from my games.`;
         </div>
       </div>
       ${planHtml(plan, false)}
+      ${goalHtml()}
       ${lastGameHtml()}
+      ${leaksHtml()}
       ${progressHtml(getData(), esc)}
       ${backupCard()}
       <div class="section-head"><h2 class="section-title">Your games</h2></div>
@@ -1256,6 +1427,21 @@ Keep it in plain words and only use figures from my games.`;
   // ------------------------------------------------------------ events
 
   app.addEventListener('submit', async (e) => {
+    if (e.target.id === 'goal-form' || e.target.id === 'goal-update') {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      const c = coach();
+      if (e.target.id === 'goal-form') {
+        const start = Number(f.get('now'));
+        const target = Number(f.get('target'));
+        if (!(target > start)) { toast('Set a goal above your rating now.'); return; }
+        c.goal = { cls: String(f.get('cls')), start, target, set: Date.now(), due: Date.now() + 30 * 864e5, latest: { rating: start, at: Date.now() }, reached: null };
+        goalEditing = false;
+      } else if (c.goal) c.goal.latest = { rating: Number(f.get('rating')), at: Date.now() };
+      persist();
+      render('coach-goal');
+      return;
+    }
     if (e.target.id === 'lastgame-form') {
       e.preventDefault();
       const u = String(new FormData(e.target).get('user') || '').trim();
@@ -1330,6 +1516,9 @@ Keep it in plain words and only use figures from my games.`;
     if (!el || el.disabled || el.dataset.coach === 'tick') return;
     const c = coach();
     const act = el.dataset.coach;
+    if (act === 'leak-practise' || act === 'leak-add' || act === 'leak-mine') { el.disabled = true; fixLeak(Number(el.dataset.i), act.slice(5)); return; }
+    if (act === 'goal-edit') { goalEditing = true; render('coach-goal'); return; }
+    if (act === 'goal-cancel') { goalEditing = false; render('coach-goal'); return; }
     if (act === 'change') { c.report = null; c.mode = null; persist(); renderStart(); return; }
     if (act === 'manual-form') { if (c.manual && c.mode !== 'manual' && el.dataset.edit !== '1') { c.mode = 'manual'; persist(); render(); } else renderManualForm(); return; }
     if (act === 'manual-cancel') { render(); return; }

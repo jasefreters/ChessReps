@@ -1166,3 +1166,36 @@ dialog.summary .row { margin-top: 14px; }
 @media (max-width: 860px) {
   .tk-two-wrap { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Personal bests */
+.bests { list-style: none; margin: 6px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.bests li { display: grid; gap: 2px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); min-width: 0; }
+.bests li.new { border-color: color-mix(in srgb, #c9971c 70%, transparent); background: color-mix(in srgb, #c9971c 10%, transparent); }
+.bests-name { font-size: 0.8rem; color: var(--muted); }
+.bests strong { font-size: 1.05rem; }
+.bests-new { font-size: 0.72rem; font-weight: 700; color: #a77a0c; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .bests-new { color: #e7b93c; } }
+
+/* Rating goal */
+.goal { margin-top: 18px; }
+.goal-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: end; }
+.goal-form label { display: grid; gap: 4px; font-size: 0.85rem; color: var(--muted); }
+.goal-form .btn { grid-column: span 1; }
+.goal-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.goal-now { margin: 6px 0; }
+.goal-now strong { font-size: 1.6rem; }
+.goal-bar { height: 12px; border-radius: 999px; background: color-mix(in srgb, var(--muted) 18%, transparent); overflow: hidden; }
+.goal-bar span { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width 0.5s ease; }
+.goal-ends { display: flex; justify-content: space-between; margin: 4px 0 10px; font-variant-numeric: tabular-nums; }
+.goal-update input { flex: 1; min-width: 0; max-width: 160px; }
+@media (max-width: 520px) { .goal-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } .goal-form label:first-child { grid-column: 1 / -1; } }
+
+/* Where you left your openings */
+.leaks { margin-top: 18px; }
+.leak-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 10px; }
+.leak-list li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.leak-list p { margin: 0 0 6px; }
+.leak-where { font-size: 0.8rem; color: var(--muted); }
+.tk-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tk-three .btn { padding-left: 6px; padding-right: 6px; white-space: normal; line-height: 1.2; }
+.tk-race-count strong { font-size: 1.2rem; color: var(--ink); }

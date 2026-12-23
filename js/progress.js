@@ -64,6 +64,52 @@ export function checkMilestones(data) {
   return first ? [] : fresh;
 }
 
+const clockText = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`;
+
+/** Personal bests: value (higher is better) and how to show it. Missing ones aren't shown. */
+export const BESTS = [
+  { id: 'streak', name: 'Longest streak', get: (d) => streaks(d.history || {}).best, show: (v) => `${v} day${v === 1 ? '' : 's'}` },
+  { id: 'day', name: 'Most puzzles in a day', get: (d) => Math.max(0, ...Object.values(d.history || {}).map((h) => h.p || 0)), show: (v) => String(v) },
+  { id: 'rating', name: 'Highest puzzle rating', get: (d) => Math.max(0, ...Object.values(d.history || {}).map((h) => h.r || 0)), show: (v) => String(v) },
+  { id: 'lines', name: 'Line spotter round', get: (d) => ((d.drills || {}).lines || {}).best || 0, show: (v) => `${v} of 10` },
+  { id: 'forks', name: 'Fork finder round', get: (d) => ((d.drills || {}).forks || {}).best || 0, show: (v) => `${v} of 10` },
+  { id: 'judge', name: 'Good move or blunder? round', get: (d) => { const b = ((d.drills || {}).judge || {}).bestRound; return b ? b.right * 1e6 + Math.max(0, 999999 - Math.round(b.ms / 1000)) : 0; }, show: (v, d) => { const b = d.drills.judge.bestRound; return `${b.right} of 10 in ${clockText(b.ms)}`; } },
+  { id: 'guess', name: 'Guess the move game', get: (d) => ((d.drills || {}).guess || {}).bestScore || 0, show: (v) => `${v} of 30 points` },
+  { id: 'winning', name: "Who's winning? level", get: (d) => (((d.drills || {}).winning || {}).tried ? ((d.drills || {}).winning || {}).best || 0 : 0), show: (v) => `level ${v} of 7` },
+  { id: 'race', name: 'Endgame race level', get: (d) => (((d.drills || {}).race || {}).won ? ((d.drills || {}).race || {}).bestWon || 0 : 0), show: (v) => `level ${v}` },
+];
+
+/**
+ * New personal bests since last time, saved as data.bests = { id: [value, day] }. The first run saves
+ * quietly, and each best is announced at most once a day (so a record-breaking day isn't a stream of notes).
+ */
+export function checkBests(data) {
+  const first = !data.bests;
+  const got = (data.bests ||= {});
+  const today = dayKey(Date.now());
+  const fresh = [];
+  for (const b of BESTS) {
+    const v = b.get(data);
+    if (!v) continue;
+    const old = got[b.id];
+    if (!old || v > old[0]) {
+      if (!first && old && old[1] !== today) fresh.push(b);
+      got[b.id] = [v, old ? today : null]; // the day is only set when a record is beaten
+    }
+  }
+  return first ? [] : fresh;
+}
+
+function bestsHtml(data, esc) {
+  const rows = BESTS.map((b) => ({ b, v: b.get(data) })).filter((x) => x.v);
+  if (!rows.length) return '<p class="hint">Your records show here as you train: streaks, best rounds and highest levels.</p>';
+  const today = dayKey(Date.now());
+  return `<ul class="bests">${rows.map(({ b, v }) => {
+    const isNew = ((data.bests || {})[b.id] || [])[1] === today;
+    return `<li${isNew ? ' class="new"' : ''}><span class="bests-name">${esc(b.name)}</span><strong>${esc(b.show(v, data))}</strong>${isNew ? '<span class="bests-new">New today</span>' : ''}</li>`;
+  }).join('')}</ul>`;
+}
+
 function calendarHtml(hist) {
   const now = new Date();
   now.setHours(12, 0, 0, 0);
@@ -248,6 +294,10 @@ export function progressHtml(data, esc) {
         <h3 class="label">Endgames won</h3>
         <p class="pg-dots" role="img" aria-label="${Object.keys(eg).length} of ${ENDGAMES.length} endgames won">${ENDGAMES.map((e, i) => `<span class="pg-dotmark ${eg[i] ? 'on' : ''}" title="${esc(e.group)}${eg[i] ? ': won' : ''}">${eg[i] ? '✓' : ''}</span>`).join('')}</p>
         <p class="hint">${Object.keys(eg).length} of ${ENDGAMES.length} · <a href="#drill-endgames">Endgame basics</a></p>
+      </div>
+      <div class="card pg-card pg-wide">
+        <h3 class="label">Personal bests</h3>
+        ${bestsHtml(data, esc)}
       </div>
       <div class="card pg-card pg-wide">
         <h3 class="label">Milestones</h3>

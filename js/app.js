@@ -6,7 +6,7 @@ import { schedule, introduce, dayKey, startOfDay, DAY, MINUTE } from './srs.js';
 import { loadData, saveData, defaultData, normalize, backupDue, backupAsked, backupReason } from './store.js';
 import { enrolMistakes } from './review.js';
 import { seedHistory } from './activity.js';
-import { progressHtml, checkMilestones, weekReport, weakest } from './progress.js';
+import { progressHtml, checkMilestones, checkBests, weekReport, weakest } from './progress.js';
 import { dueIds } from './review.js';
 import { SAMPLES } from './samples.js';
 import { loadOpenings, searchOpenings, numbered, guessColor } from './library.js';
@@ -74,7 +74,9 @@ function updateRing() {
 
 function persist() {
   const earned = checkMilestones(data);
+  const bests = checkBests(data);
   storageOk = saveData(data);
+  bests.forEach((b, i) => setTimeout(() => toast(`🏆 New personal best: ${b.name}, ${b.show(b.get(data), data)}`), 900 + (earned.length + i) * 2600));
   setTimeout(updateRing, 0);
   earned.forEach((m, i) => setTimeout(() => toast(`🏅 Milestone: ${m.name}`), 900 + i * 2600)); // after any message the action itself shows, one at a time
   if (storageNote) storageNote.hidden = storageOk;
@@ -160,6 +162,31 @@ function lineHtml(sans, clickable = false) {
 
 const arrowOf = (edge, kind) => ({ from: edge.uci.slice(0, 2), to: edge.uci.slice(2, 4), kind });
 
+// ---------------------------------------------------------------- install as an app
+
+// The site can be added to a phone's home screen and opens like an app, offline too (sw.js).
+let installEvent = null;
+const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installEvent = e;
+  document.querySelectorAll('.install-box').forEach((el) => { el.outerHTML = installHtml(); });
+});
+window.addEventListener('appinstalled', () => { installEvent = null; toast('Installed. Book Moves is on your home screen.'); });
+
+function installHtml() {
+  let body;
+  if (standalone()) body = '<p class="hint">Installed ✓ You\'re using the app.</p>';
+  else if (installEvent) body = '<p class="hint">Opens from your home screen like an app, and works without a connection.</p><div class="row"><button class="btn" type="button" data-act="install">Install Book Moves</button></div>';
+  else if (isIos()) body = '<p class="hint">In Safari, tap <strong>Share</strong> <span aria-hidden="true">⎋</span>, then <strong>Add to Home Screen</strong>. It opens like an app and works without a connection.</p>';
+  else body = '<p class="hint">In Chrome, open the menu <span aria-hidden="true">⋮</span> and choose <strong>Install app</strong> or <strong>Add to Home screen</strong>. It opens like an app and works without a connection.</p>';
+  return `<div class="install-box">${body}</div>`;
+}
+
 // ---------------------------------------------------------------- 5-minute session
 
 // The most useful 5 minutes from what's due: missed puzzles first, then opening moves due, then the
@@ -187,7 +214,20 @@ function quickState() {
 
 function startQuick() {
   const steps = quickSteps();
-  try { sessionStorage.setItem(QUICK_KEY, JSON.stringify({ end: Date.now() + QUICK_MS, steps, i: 0 })); } catch { /* bar won't show */ }
+  try { sessionStorage.setItem(QUICK_KEY, JSON.stringify({ end: Date.now() + QUICK_MS, steps, i: 0, title: '5-minute session' })); } catch { /* bar won't show */ }
+  location.replace(steps[0].href);
+}
+
+/** Pre-game warm-up, 3 minutes: 5 easy puzzles, your main opening line, then off to play. */
+function startWarmup() {
+  const goals = ((data.coach || {}).todayGoals || {}).goals || {};
+  const lv = Object.keys(goals).map((k) => /^puzzles:l(\d)$/.exec(k)).find(Boolean);
+  const easy = `l${Math.max(1, (lv ? Number(lv[1]) : 2) - 1)}`;
+  const rep = data.repertoires.find((r) => String(r.presetId || '').startsWith('coach:')) || data.repertoires[0];
+  const steps = [{ href: `#puzzles-${easy}`, text: '5 easy puzzles to get your eye in' }];
+  if (rep && R.lines(rep, 1).length) steps.push({ href: `#practise-${rep.id}-0`, text: `Your main line: ${rep.name}` });
+  steps.push({ href: 'https://www.chess.com/play/online', text: 'Play on chess.com', out: true });
+  try { sessionStorage.setItem(QUICK_KEY, JSON.stringify({ end: Date.now() + 3 * 60 * 1000, steps, i: 0, title: 'Warm-up' })); } catch { /* bar won't show */ }
   location.replace(steps[0].href);
 }
 
@@ -203,8 +243,10 @@ function updateQuick() {
   bar.hidden = false;
   bar.classList.toggle('over', !left);
   const html = left
-    ? `<span class="qb-time"><span aria-hidden="true">⏱</span> ${mm}:${ss}</span><span class="qb-text">5-minute session · ${esc(q.steps[q.i].text)}</span>${next ? `<button class="btn small" type="button" data-act="quick-next">Next: ${esc(next.text)}</button>` : ''}<button class="btn small ghost" type="button" data-act="quick-end">End</button>`
-    : `<span class="qb-time">✓ 5 minutes done</span><span class="qb-text">Finish the one you're on, then you're done.</span><button class="btn small primary" type="button" data-act="quick-end">Done</button>`;
+    ? `<span class="qb-time"><span aria-hidden="true">⏱</span> ${mm}:${ss}</span><span class="qb-text">${esc(q.title || '5-minute session')} · ${esc(q.steps[q.i].text)}</span>${next ? `<button class="btn small" type="button" data-act="quick-next">Next: ${esc(next.text)}</button>` : ''}<button class="btn small ghost" type="button" data-act="quick-end">End</button>`
+    : q.title === 'Warm-up'
+      ? `<span class="qb-time">✓ Warmed up</span><span class="qb-text">Good luck in your game.</span><a class="btn small primary" href="https://www.chess.com/play/online" target="_blank" rel="noopener" data-act="quick-end">Play on chess.com</a>`
+      : `<span class="qb-time">✓ 5 minutes done</span><span class="qb-text">Finish the one you're on, then you're done.</span><button class="btn small primary" type="button" data-act="quick-end">Done</button>`;
   if (bar.dataset.html !== html) { bar.innerHTML = html; bar.dataset.html = html; }
   if (!quickTimer) quickTimer = setInterval(updateQuick, 1000);
 }
@@ -229,6 +271,7 @@ function route() {
     a.classList.toggle('active', target === 'tactics' ? onTactics : target === 'coach' ? onCoach : !onTactics && !onCoach);
   });
   if (h === 'quick') return startQuick();
+  if (h === 'warmup') return startWarmup();
   if (h === 'coach' || h.startsWith('coach-')) coachView.render(h);
   else if (h === 'progress') renderProgress();
   else if (h === 'tactics') tactics.renderIndex();
@@ -336,6 +379,8 @@ function renderHome() {
 
       <div class="card settings">
         <h2>Settings</h2>
+        <h3>Install on this device</h3>
+        ${installHtml()}
         <h3>Backup</h3>
         <p class="hint">Your repertoires and progress are saved in this browser only. Download a backup to keep them safe, or send it to your other phone or computer.</p>
         <div class="row">
@@ -1142,14 +1187,28 @@ const actions = {
     const q = quickState();
     if (!q || !q.steps[q.i + 1]) return;
     q.i++;
+    if (q.steps[q.i].out) {
+      sessionStorage.removeItem(QUICK_KEY);
+      window.open(q.steps[q.i].href, '_blank', 'noopener');
+      updateQuick();
+      return;
+    }
     sessionStorage.setItem(QUICK_KEY, JSON.stringify(q));
     location.hash = q.steps[q.i].href;
     updateQuick();
   },
-  'quick-end': () => {
+  'quick-end': (el) => {
     try { sessionStorage.removeItem(QUICK_KEY); } catch { /* fine */ }
     updateQuick();
+    if (el && el.tagName === 'A') return; // the link opens chess.com
     if (!location.hash.startsWith('#coach')) go('coach');
+  },
+  install: async () => {
+    if (!installEvent) return;
+    installEvent.prompt();
+    try { await installEvent.userChoice; } catch { /* closed */ }
+    installEvent = null;
+    document.querySelectorAll('.install-box').forEach((el) => { el.outerHTML = installHtml(); });
   },
   'share-week': async () => {
     const { text } = weekReport(data);

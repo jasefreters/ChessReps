@@ -38,6 +38,7 @@ export function normalize(d) {
     ...(d.puzzleTargets && typeof d.puzzleTargets === 'object' ? { puzzleTargets: d.puzzleTargets } : {}), // puzzle rating you're working at, per set
     ...(d.history && typeof d.history === 'object' ? { history: d.history } : {}), // a small daily summary for Your progress (a year)
     ...(d.milestones && typeof d.milestones === 'object' ? { milestones: d.milestones } : {}), // milestones earned, with the day
+    ...(d.bests && typeof d.bests === 'object' ? { bests: d.bests } : {}), // personal bests: { id: [value, day first beaten] }
     repertoires,
   };
 }

@@ -96,6 +96,23 @@ you miss come back sooner.
   Blindfold boards when there are lots of mistakes, Analyse my last game
   after each chess.com game, and Guess the move as the rest-day extra. Each
   answer is logged as `think:<game>` so those tasks tick themselves.
+- **Personal bests** (Your progress): longest streak, most puzzles in a
+  day, highest puzzle rating and best rounds, with a note when one is beaten
+  (`bests` in saved data: value and the day it was beaten).
+- **Rating goal** (My Coach): a month's chess.com rating target with a
+  progress bar; it updates with each scan, or type your rating in (`coach.goal`).
+- **Pre-game warm-up** (`#warmup`, My Coach and Tactics): 3 minutes of easy
+  puzzles and your main opening line, then off to chess.com.
+- **Where you left your openings** (My Coach, after a scan): where your games
+  left your Coach repertoires, with Practise, Add Stockfish's move or Add my
+  move (`coach.bookLeaks`).
+- **Install on this device** (Settings): add to the home screen. `sw.js`
+  keeps copies of the site's files so it opens offline (network first, so
+  updates arrive straight away); `manifest.webmanifest` and `icons/`.
+- **Find the defence, Count the trades, Endgame races** (thinking games):
+  only-move defences (`defend` in `data/think.json`), counting a capture
+  sequence on one square, and mating with queen or rook within a move limit
+  that tightens each level.
 - **Backup reminder**: a week after you start practising, or after 50
   puzzles, the Repertoires, Tactics and Coach pages suggest saving a backup
   file, since everything lives in this browser only.
