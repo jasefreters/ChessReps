@@ -275,53 +275,113 @@ export function createCoach(ctx) {
     return all.filter((o) => o.score < 0.5).sort((a, b) => a.score - b.score || b.n - a.n).slice(0, 3);
   }
 
-  function buildPlan(report) {
+  /** Weaknesses you can pick in a manual plan (ids match the puzzle themes). */
+  const THEMES = {
+    line: { name: 'Pins, skewers and discovered attacks', short: 'pin, skewer and discovered-attack', drill: 'lines', focus: 'Before every move, check for checks, captures and pieces lined up on a file, rank or diagonal: that is where pins and discoveries hide' },
+    fork: { name: 'Forks and double attacks', short: 'fork and double-attack', drill: 'forks', focus: 'Before every move, look for any square where one piece could attack two of yours (or two of theirs)' },
+    hanging: { name: 'Unprotected pieces', short: 'unprotected-piece', focus: 'Before every move, ask "what does this leave undefended?" and check every capture your opponent will have' },
+    king: { name: 'King safety', short: 'exposed-king', focus: 'Before you attack, count the defenders around both kings' },
+    trapped: { name: 'Trapped pieces', short: 'trapped-piece', focus: 'Before a piece goes deep into enemy ground, check it has a way back' },
+    overload: { name: 'Overworked defenders', short: 'overworked-defender', focus: 'Look for enemy pieces doing two jobs, and make sure yours are not' },
+    guard: { name: 'Removing the guard', short: 'removing-the-guard', focus: 'When a target is defended once, ask what removes or chases away its defender' },
+  };
+  const HABITS = {
+    rushing: { name: 'I move too fast in sharp positions', focus: 'In sharp positions, take 30 seconds to check every check, capture and threat for both sides' },
+    clock: { name: 'I run short of time', focus: 'In every game, keep at least a third of your clock by move 20' },
+    tilt: { name: 'I keep playing after losses and lose more', focus: 'After a loss, take a 10-minute break before the next game' },
+    convert: { name: 'I let winning positions slip', focus: "When you're winning, trade pieces, keep everything protected and stop looking for brilliancies" },
+    quick: { name: 'I lose quickly in the opening', focus: 'In the first 15 moves, check that nothing of yours is undefended before each move' },
+  };
+
+  /** What a week is built from, taken from a chess.com report. */
+  function reportInputs(report) {
     const c = coach();
-    const lvl = puzzleLevel(report);
-    const weak = weakOpenings(report);
     const h = report.analysis.habits;
-    const mistakes = c.mistakesSet;
-    const repFor = (o) => getData().repertoires.find((r) => r.presetId === `coach:${o.color}:${o.family}`);
-    const opTask = (o) => {
-      const rep = o && repFor(o);
-      if (!o) return { text: 'Openings: review whatever is due', href: '#train-all' };
-      return rep
-        ? { text: `Openings: learn 3 lines of ${o.family} (${o.color === 'w' ? 'White' : 'Black'})`, href: `#train-${rep.id}` }
-        : { text: `Openings: build a repertoire for ${o.family} as ${o.color === 'w' ? 'White' : 'Black'} (see Openings below), then learn 3 lines`, href: '#coach-openings' };
-    };
-    const puz = (n) => ({ text: `Puzzles: ${n} at Level ${LEVELS.indexOf(lvl) + 1} · ${lvl.name}`, href: `#puzzles-${lvl.id}` });
-    const mist = (n) => (mistakes ? { text: `Your mistakes: ${n} puzzles from your own games`, href: `#puzzles-set-${mistakes}` } : { text: 'Your mistakes: scan your games below to make puzzles from them', href: '#coach-mistakes' });
-    const tc = bestControl(report.analysis);
-    const play = () => ({ text: `Play one ${tc ? tc.name : report.analysis.mainClass || 'rapid'} game on chess.com, then look at its analysis and add any blunder to your mistakes`, href: 'https://www.chess.com/play/online' });
-    const lvlNum = LEVELS.indexOf(lvl) + 1;
-    const theme = (id, name, n) => ({ text: `Theme practice: ${n} ${name} puzzles at Level ${lvlNum}`, href: `#puzzles-theme-${id}-${lvl.id}` });
     const habit = [];
-    if (h.losses && h.timeLosses / h.losses >= 0.2) habit.push('In every game, keep at least a third of your clock by move 20');
-    if (h.afterLoss.n >= 5 && h.afterLoss.score < h.afterWin.score - 0.1) habit.push('After a loss, take a 10-minute break before the next game');
-    if (h.losses && h.lossPhase.opening / h.losses >= 0.35) habit.push('Before each move in the first 15 moves, check: is anything of mine undefended?');
+    if (h.losses && h.timeLosses / h.losses >= 0.2) habit.push(HABITS.clock.focus);
+    if (h.afterLoss.n >= 5 && h.afterLoss.score < h.afterWin.score - 0.1) habit.push(HABITS.tilt.focus);
+    if (h.losses && h.lossPhase.opening / h.losses >= 0.35) habit.push(HABITS.quick.focus);
     const ms = c.mistakeStats;
     // Line tactics (pins, skewers, discoveries) and forks are the most often missed patterns at club level.
-    let lineFocus = 'Before every move, check for checks, captures and pieces lined up on a file, rank or diagonal: that is where pins and discoveries hide';
+    let lineFocus = THEMES.line.focus;
     if (ms && ms.total) {
       const top = Object.entries(ms.kinds).sort((x, y) => y[1] - x[1])[0][0];
-      if (/fork/.test(top)) lineFocus = 'Before every move, look for any square where one piece could attack two of yours (or two of theirs)';
+      if (/fork/.test(top)) lineFocus = THEMES.fork.focus;
       else if (/piece/.test(top)) lineFocus = 'Before every move, ask "what does this leave undefended?" and check every capture, check and pin your opponent will have';
       else if (/winning material/.test(top)) lineFocus = "Before every move, look for your opponent's loose pieces and pieces lined up for a pin or fork";
     }
     habit.unshift(lineFocus);
-    const hab = habit.length ? { text: `Habit: ${habit[0]}`, href: null } : null;
-    const convert = ms && ms.winning >= 4 && ms.thrown / ms.winning >= 0.2;
+    const tc = bestControl(report.analysis);
+    return {
+      lvl: puzzleLevel(report), openings: weakOpenings(report), themes: ['line', 'fork', 'hanging'],
+      focus: habit[0], convert: Boolean(ms && ms.winning >= 4 && ms.thrown / ms.winning >= 0.2),
+      playName: tc ? tc.name : report.analysis.mainClass || 'rapid', mistakes: c.mistakesSet, manual: false,
+    };
+  }
+
+  /** What a week is built from, taken from the manual setup form. */
+  function manualInputs(m) {
+    const themes = m.themes.length ? m.themes : ['line', 'fork'];
+    const focus = m.habits.length ? HABITS[m.habits[0]].focus : THEMES[themes[0]].focus;
+    return {
+      lvl: LEVELS.find((l) => l.id === m.level) || LEVELS[1], openings: m.openings, themes,
+      focus, convert: m.habits.includes('convert'), playName: m.playName || 'rapid', mistakes: coach().mistakesSet, manual: true,
+    };
+  }
+
+  function buildPlan(inp) {
+    const { lvl, openings: weak, themes } = inp;
+    const lvlNum = LEVELS.indexOf(lvl) + 1;
+    const repFor = (o) => getData().repertoires.find((r) => r.presetId === `coach:${o.color}:${o.family}`);
+    const side = (o) => (o.color === 'w' ? 'White' : 'Black');
+    const opTask = (o, spar = false) => {
+      const rep = o && repFor(o);
+      if (!o) return { text: 'Openings: review whatever is due', href: '#train-all' };
+      if (!rep) return { text: `Openings: build a repertoire for ${o.family} as ${side(o)} (see Openings below), then learn 3 lines`, href: '#coach-openings' };
+      return spar
+        ? { text: `Opening sparring: play ${o.family} (${side(o)}) into a game against Stockfish`, href: `#drill-spar-${rep.id}` }
+        : { text: `Openings: learn 3 lines of ${o.family} (${side(o)})`, href: `#train-${rep.id}` };
+    };
+    const puz = (n) => ({ text: `Puzzles: ${n} at Level ${lvlNum} · ${lvl.name}`, href: `#puzzles-${lvl.id}` });
+    const mist = (n) => (inp.mistakes ? { text: `Your mistakes: ${n} puzzles from your own games`, href: `#puzzles-set-${inp.mistakes}` }
+      : inp.manual ? puz(n * 2) : { text: 'Your mistakes: scan your games below to make puzzles from them', href: '#coach-mistakes' });
+    const play = () => ({ text: `Play one ${inp.playName} game on chess.com, then look at its analysis and note the move that cost the most`, href: 'https://www.chess.com/play/online' });
+    const theme = (id, n) => ({ text: `Theme practice: ${n} ${THEMES[id].short} puzzles at Level ${lvlNum}`, href: `#puzzles-theme-${id}-${lvl.id}` });
+    const drillFor = (id) => (THEMES[id].drill === 'lines' ? { text: 'Drill: Line spotter, one round of 10 positions', href: '#drill-lines' }
+      : THEMES[id].drill === 'forks' ? { text: 'Drill: Fork finder, one round of 10 positions', href: '#drill-forks' } : theme(id, 10));
+    const [t1, t2 = t1, t3 = t2] = themes;
     const days = [
-      [opTask(weak[0]), theme('line', 'pin, skewer and discovered-attack', 10)],
-      [mist(5), theme('fork', 'fork and double-attack', 10)],
-      [opTask(weak[1] || weak[0]), puz(10)],
-      [theme('line', 'pin, skewer and discovered-attack', 10), play()],
-      [mist(5), opTask(weak[2] || weak[0]), theme('fork', 'fork and double-attack', 5)],
-      [play(), convert ? { text: 'Converting: solve 3 puzzles, then use Play on to win the position against Stockfish', href: `#puzzles-${lvl.id}` } : puz(15)],
+      [opTask(weak[0]), theme(t1, 10)],
+      [mist(5), drillFor(t1)],
+      [opTask(weak[1] || weak[0], true), puz(10)],
+      [theme(t2, 10), play()],
+      [mist(5), opTask(weak[2] || weak[0]), drillFor(t2 === t1 ? t3 : t2)],
+      [play(), inp.convert ? { text: 'Drill: Win it from here, convert 2 winning positions against Stockfish', href: '#drill-convert' } : theme(t3, 10)],
       [{ text: 'Openings: review whatever is due', href: '#train-all' }, { text: 'Rest, or replay a puzzle set you found hard', href: '#tactics' }],
     ];
-    days.focus = hab ? habit[0] : null;
+    days.focus = inp.focus || null;
     return days;
+  }
+
+  /** The plan, the weekly focus and the tick-boxes. Ticks are kept per week, and per plan (chess.com or manual). */
+  function planHtml(plan, manual, lvl) {
+    const c = coach();
+    const today = (new Date().getDay() + 6) % 7;
+    const wk = weekStart() + (manual ? ':m' : '');
+    const done = (c.done[wk] ||= {});
+    let streak = 0;
+    for (let i = today; i >= 0; i--) { if (plan[i].every((_, t) => done[`${i}-${t}`])) streak++; else if (i !== today) break; }
+    return `
+      <div class="section-head" id="coach-plan"><h2 class="section-title">This week's plan</h2>
+        <p class="hint">Puzzles at Level ${LEVELS.indexOf(lvl) + 1} · ${lvl.name}, drills, ${manual ? 'the openings you chose' : 'your weakest openings and your own mistakes'}. Tick tasks as you go${streak ? ` · <strong>${plural(streak, 'day')} in a row</strong>` : ''}.</p></div>
+      ${plan.focus ? `<div class="status tone-ask focus"><p class="status-title">This week's focus</p><p class="status-text">${esc(plan.focus)}. Do it in every game.</p></div>` : ''}
+      <ol class="plan">${plan.map((tasks, i) => `
+        <li class="plan-day ${i === today ? 'today' : ''} ${tasks.every((_, t) => done[`${i}-${t}`]) ? 'complete' : ''}">
+          <p class="plan-name">${DAY_NAMES[i]}${i === today ? ' · today' : ''}</p>
+          <ul>${tasks.map((t, j) => `<li>
+            <label class="plan-task"><input type="checkbox" data-coach="tick" data-wk="${esc(wk)}" data-key="${i}-${j}" ${done[`${i}-${j}`] ? 'checked' : ''}>
+            ${t.href ? `<a href="${esc(t.href)}" ${t.href.startsWith('http') ? 'target="_blank" rel="noopener"' : ''}>${esc(t.text)}</a>` : `<span>${esc(t.text)}</span>`}</label></li>`).join('')}</ul>
+        </li>`).join('')}</ol>`;
   }
 
   // ------------------------------------------------------------ building repertoires for weak openings
@@ -403,6 +463,17 @@ export function createCoach(ctx) {
       let best = -Infinity;
       for (let i = start; i < fens.length; i++) if (evals[i] && (i % 2 === 0) === (g.color === 'w')) best = Math.max(best, val(evals[i]));
       if (best >= 300) { stats.winning++; if (g.result !== 'W') stats.thrown++; }
+      // The first clearly winning position you reached (+3 to +12), for the Win it from here drill.
+      for (let i = start; i < fens.length; i++) {
+        if (!evals[i] || (i % 2 === 0) !== (g.color === 'w')) continue;
+        const v = val(evals[i]);
+        if (v >= 300 && v <= 1200 && evals[i].mate == null) {
+          const wins = (c.winPositions ||= []);
+          if (!wins.some((w) => w.fen === fens[i])) wins.unshift({ fen: fens[i], me: g.color, result: g.result });
+          c.winPositions = wins.slice(0, 40);
+          break;
+        }
+      }
       for (let i = start; i < fens.length - 1; i++) {
         const myTurn = (i % 2 === 0) === (g.color === 'w');
         if (!myTurn || !evals[i]) continue;
@@ -465,8 +536,9 @@ export function createCoach(ctx) {
 
   function render(hash = '') {
     const c = coach();
-    if (!c.report) return renderStart();
-    renderReport();
+    if (c.mode === 'manual' && c.manual) renderManual();
+    else if (c.report) renderReport();
+    else return renderStart();
     // Links from the plan ("#coach-openings") jump to that part of the page.
     if (hash.startsWith('coach-')) setTimeout(() => document.getElementById(hash)?.scrollIntoView({ block: 'start' }), 60);
   }
@@ -492,6 +564,127 @@ export function createCoach(ctx) {
         <label class="btn ghost file-btn">Upload a PGN file<input type="file" id="coach-pgn" accept=".pgn,.txt" hidden></label>
         <p class="form-msg" id="coach-msg" role="status">${esc(error)}</p>
       </form>
+      ${claudeHtml(c.username)}
+      <div class="card coach-manual-cta">
+        <h2 class="section-title">Set up my plan myself</h2>
+        <p class="hint">Already know what to work on, or asked Claude? Choose your level, weaknesses, openings and habits, and My Coach builds the same weekly plan. No account needed.</p>
+        <div class="row"><button class="btn ${c.manual ? '' : 'primary'}" type="button" data-coach="manual-form" data-edit="1">${c.manual ? 'Change my choices' : 'Set up my plan myself'}</button>
+        ${c.manual ? '<button class="btn primary" type="button" data-coach="manual-form">Open my plan</button>' : ''}</div>
+      </div>
+    </section>`;
+  }
+
+  function claudePrompt(username) {
+    return `I've attached my chess games as a PGN file. I play as ${username || '[your username]'}. Analyse my last two months of games, and use older games only where a pattern needs more data (tell me when you do). Work out:
+1. My results by time control, by colour, and against players rated above, near and below me, using ratings before each game.
+2. My best and worst openings as White and as Black (3+ games each).
+3. How and when I lose: on time or not, which phase of the game, clock left, and losses after being clearly winning.
+4. My most common tactical mistakes (hanging pieces, pins, forks, discovered attacks, missed checks) with 2–3 example moves from my games.
+5. Habits: results after a loss, time of day, quick losses.
+
+Give me the 3 things that would gain me the most rating points. Then tell me exactly what to choose in Book Moves' "Set up my plan myself" form:
+- my level (1–5): ${LEVELS.map((l, i) => `Level ${i + 1} up to ${l.hi < 9000 ? l.hi : 'any rating'}`).join(', ')}
+- up to 3 weaknesses from: ${Object.values(THEMES).map((t) => t.name).join('; ')}
+- up to 3 openings with colour, using the opening family name (e.g. "Caro-Kann Defense, as White")
+- any habits from: ${Object.values(HABITS).map((h) => h.name).join('; ')}
+- the time control I should play most.
+Keep it in plain words and only use figures from my games.`;
+  }
+
+  function claudeHtml(username) {
+    return `
+      <details class="card coach-claude">
+        <summary><strong>Have Claude analyse your games</strong> <span class="hint">· a deeper written report, for games from any site</span></summary>
+        <ol class="steps">
+          <li><strong>Download your games.</strong> On chess.com, open your game Archive in a web browser, select your games from the last 2–3 months and choose Download. On Lichess, open your profile and choose Export games.</li>
+          <li><strong>Open <a href="https://claude.ai" target="_blank" rel="noopener">claude.ai</a></strong> and start a new chat.</li>
+          <li><strong>Attach the PGN file</strong>, then copy the prompt below and paste it in.${username ? '' : ' Replace [your username] with the name you play under.'}</li>
+          <li><strong>Bring the answer back:</strong> tap Set up my plan myself and choose what Claude suggests.</li>
+        </ol>
+        <label class="label" for="claude-prompt">Prompt for Claude</label>
+        <textarea id="claude-prompt" class="claude-prompt" rows="10" readonly>${esc(claudePrompt(username))}</textarea>
+        <div class="row"><button class="btn primary" type="button" data-coach="copy-prompt">Copy prompt</button></div>
+        <p class="hint">Your games go to Claude, not to this site. Book Moves doesn't see or keep them.</p>
+      </details>`;
+  }
+
+  // ------------------------------------------------------------ manual plan
+
+  async function renderManualForm() {
+    const c = coach();
+    const m = c.manual || { level: 'l2', themes: [], openings: [], habits: [], playName: 'rapid' };
+    app.innerHTML = '<p class="loading">Loading…</p>';
+    let families = [];
+    try { families = [...new Set((await loadOpenings()).map((o) => o.name.split(':')[0]))].sort(); } catch { /* typed names still work */ }
+    const opRow = (i) => {
+      const o = m.openings[i] || { color: 'w', family: '' };
+      return `<div class="row manual-op">
+        <select name="op-color-${i}" aria-label="Colour for opening ${i + 1}"><option value="w" ${o.color === 'w' ? 'selected' : ''}>As White</option><option value="b" ${o.color === 'b' ? 'selected' : ''}>As Black</option></select>
+        <input name="op-family-${i}" list="op-families" value="${esc(o.family)}" placeholder="e.g. Caro-Kann Defense" aria-label="Opening ${i + 1}">
+      </div>`;
+    };
+    app.innerHTML = `
+    <section class="home coach">
+      <button class="back linklike" type="button" data-coach="manual-cancel">← My Coach</button>
+      <div class="section-head"><h2 class="section-title">Set up my plan myself</h2>
+        <p class="hint">Choose what you want to work on. You can change it any time.</p></div>
+      ${claudeHtml(c.username)}
+      <form id="manual-form" class="card form" autocomplete="off">
+        <div class="field">
+          <label for="m-level">Level</label>
+          <select id="m-level" name="level">${LEVELS.map((l, i) => `<option value="${l.id}" ${m.level === l.id ? 'selected' : ''}>Level ${i + 1} · ${l.name} (rated ${i ? LEVELS[i - 1].hi + 1 : 400}${l.hi < 9000 ? `–${l.hi}` : '+'})</option>`).join('')}</select>
+          <p class="hint">Pick the one nearest your rapid rating.</p>
+        </div>
+        <fieldset class="field"><legend>Weaknesses (up to 3)</legend>
+          ${Object.entries(THEMES).map(([id, t]) => `<label class="check-line"><input type="checkbox" name="theme" value="${id}" ${m.themes.includes(id) ? 'checked' : ''}> ${esc(t.name)}</label>`).join('')}
+        </fieldset>
+        <fieldset class="field"><legend>Openings to work on (up to 3)</legend>
+          ${[0, 1, 2].map(opRow).join('')}
+          <datalist id="op-families">${families.map((f) => `<option value="${esc(f)}">`).join('')}</datalist>
+          <p class="hint">Start typing and pick from the list. Each one gets a Build repertoire button on your plan.</p>
+        </fieldset>
+        <fieldset class="field"><legend>Habits</legend>
+          ${Object.entries(HABITS).map(([id, h]) => `<label class="check-line"><input type="checkbox" name="habit" value="${id}" ${m.habits.includes(id) ? 'checked' : ''}> ${esc(h.name)}</label>`).join('')}
+        </fieldset>
+        <div class="field">
+          <label for="m-play">Time control you play most</label>
+          <input id="m-play" name="play" maxlength="20" value="${esc(m.playName || 'rapid')}" placeholder="e.g. 10|5">
+        </div>
+        <div class="row"><button class="btn primary" type="submit">Make my plan</button></div>
+        <p class="form-msg" id="manual-msg" role="status"></p>
+      </form>
+    </section>`;
+  }
+
+  function renderManual() {
+    const c = coach();
+    const m = c.manual;
+    const inp = manualInputs(m);
+    const plan = buildPlan(inp);
+    const repFor = (o) => getData().repertoires.find((r) => r.presetId === `coach:${o.color}:${o.family}`);
+    app.innerHTML = `
+    <section class="home coach">
+      <div class="coach-head"><div>
+        <p class="eyebrow">My Coach · my own plan</p>
+        <h1 class="panel-title">${esc(c.username || 'My plan')}</h1>
+        <p class="meta"><span>Level ${LEVELS.indexOf(inp.lvl) + 1} · ${inp.lvl.name}</span><span>${esc(inp.themes.map((t) => THEMES[t].name).join(', '))}</span></p>
+      </div></div>
+      <div class="row">
+        <button class="btn" type="button" data-coach="manual-form" data-edit="1">Change my choices</button>
+        ${c.report ? '<button class="btn ghost" type="button" data-coach="use-report">Switch to my chess.com plan</button>' : '<button class="btn ghost" type="button" data-coach="change">Use a chess.com username instead</button>'}
+      </div>
+      ${planHtml(plan, true, inp.lvl)}
+      <div class="section-head" id="coach-openings"><h2 class="section-title">Openings</h2>
+        <p class="hint">Build repertoire creates a training repertoire from the Lichess opening library: one move for you in each position, every reply your opponent might try.</p></div>
+      ${m.openings.length ? `<ul class="op-report">${m.openings.map((o) => {
+        const r = repFor(o);
+        return `<li><div class="op-main"><strong>${esc(o.family)}</strong><span class="hint">${o.color === 'w' ? 'As White' : 'As Black'}</span></div>
+          <div class="row">${r ? `<a class="btn small" href="#lines-${r.id}">Lines</a><a class="btn small" href="#drill-spar-${r.id}">Spar</a>` : `<button class="btn small primary" type="button" data-coach="build-rep" data-color="${o.color}" data-family="${esc(o.family)}">Build repertoire</button>`}</div></li>`;
+      }).join('')}</ul>` : '<p class="empty">No openings chosen. Add some with Change my choices.</p>'}
+      <div class="section-head"><h2 class="section-title">Drills</h2></div>
+      <div class="row"><a class="btn" href="#drill-lines">Line spotter</a><a class="btn" href="#drill-forks">Fork finder</a><a class="btn" href="#drill-convert">Win it from here</a><a class="btn" href="#drill-spar">Opening sparring</a></div>
+      ${claudeHtml(c.username)}
+      <p class="hint">Saved in this browser only.</p>
     </section>`;
   }
 
@@ -545,15 +738,7 @@ export function createCoach(ctx) {
     const c = coach();
     const rep = c.report;
     const a = rep.analysis;
-    const plan = buildPlan(rep);
-    const today = (new Date().getDay() + 6) % 7;
-    const weekKey = weekStart();
-    const done = (c.done[weekKey] ||= {});
-    const streak = (() => {
-      let n = 0;
-      for (let i = today; i >= 0; i--) { if (plan[i].every((_, t) => done[`${i}-${t}`])) n++; else if (i !== today) break; }
-      return n;
-    })();
+    const plan = buildPlan(reportInputs(rep));
     const deltas = (k) => (rep.prevRatings && rep.prevRatings[k] && rep.ratings[k] !== rep.prevRatings[k] ? ` <span class="delta ${rep.ratings[k] > rep.prevRatings[k] ? 'up' : 'down'}">${rep.ratings[k] > rep.prevRatings[k] ? '+' : ''}${rep.ratings[k] - rep.prevRatings[k]}</span>` : '');
     const weak = weakOpenings(rep);
     const h = a.habits;
@@ -624,6 +809,7 @@ export function createCoach(ctx) {
       <div class="row">
         <button class="btn primary" type="button" data-coach="refresh" ${rep.source === 'pgn' ? 'disabled' : ''}>Refresh with new games</button>
         <button class="btn ghost" type="button" data-coach="change">Change player</button>
+        <button class="btn ghost" type="button" data-coach="manual-form">${c.manual ? 'Switch to my own plan' : 'Set up my plan myself'}</button>
       </div>
       <p class="form-msg" id="coach-msg" role="status"></p>
 
@@ -631,16 +817,7 @@ export function createCoach(ctx) {
         <div><dt>Score</dt><dd>${pct(a.overall.score)}</dd></div></dl>
       ${a.trend.length >= 3 ? `<div class="card trend"><p class="label">${esc(a.mainClass || '')} rating</p>${sparkline(a.trend)}</div>` : ''}
 
-      <div class="section-head" id="coach-plan"><h2 class="section-title">This week's plan</h2>
-        <p class="hint">Puzzles at Level ${LEVELS.indexOf(lvl) + 1} · ${lvl.name}, your weakest openings, and your own mistakes. Tick tasks as you go${streak ? ` · <strong>${plural(streak, 'day')} in a row</strong>` : ''}.</p></div>
-      ${plan.focus ? `<div class="status tone-ask focus"><p class="status-title">This week's focus</p><p class="status-text">${esc(plan.focus)}. Do it in every game.</p></div>` : ''}
-      <ol class="plan">${plan.map((tasks, i) => `
-        <li class="plan-day ${i === today ? 'today' : ''} ${tasks.every((_, t) => done[`${i}-${t}`]) ? 'complete' : ''}">
-          <p class="plan-name">${DAY_NAMES[i]}${i === today ? ' · today' : ''}</p>
-          <ul>${tasks.map((t, j) => `<li>
-            <label class="plan-task"><input type="checkbox" data-coach="tick" data-key="${i}-${j}" ${done[`${i}-${j}`] ? 'checked' : ''}>
-            ${t.href ? `<a href="${esc(t.href)}" ${t.href.startsWith('http') ? 'target="_blank" rel="noopener"' : ''}>${esc(t.text)}</a>` : `<span>${esc(t.text)}</span>`}</label></li>`).join('')}</ul>
-        </li>`).join('')}</ol>
+      ${planHtml(plan, false, lvl)}
 
       <div class="section-head" id="coach-openings"><h2 class="section-title">Openings</h2>
         <p class="hint">Your score with each opening family (wins count 1, draws ½), worst highlighted. Build repertoire creates a training repertoire from the Lichess opening library: one move for you in each position, every reply your opponent might try.</p></div>
@@ -676,7 +853,31 @@ export function createCoach(ctx) {
 
   // ------------------------------------------------------------ events
 
-  app.addEventListener('submit', (e) => {
+  app.addEventListener('submit', async (e) => {
+    if (e.target.id === 'manual-form') {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      const msg = document.getElementById('manual-msg');
+      const themes = f.getAll('theme');
+      if (themes.length > 3) { msg.textContent = 'Choose up to 3 weaknesses.'; return; }
+      let families = null;
+      try { families = [...new Set((await loadOpenings()).map((o) => o.name.split(':')[0]))]; } catch { /* skip the check */ }
+      const openings = [];
+      for (const i of [0, 1, 2]) {
+        const typed = String(f.get(`op-family-${i}`) || '').trim();
+        if (!typed) continue;
+        const family = families ? families.find((x) => x.toLowerCase() === typed.toLowerCase()) : typed;
+        if (!family) { msg.textContent = `"${typed}" isn't in the opening library. Pick a name from the list as you type.`; return; }
+        openings.push({ color: f.get(`op-color-${i}`) === 'b' ? 'b' : 'w', family });
+      }
+      const c = coach();
+      c.manual = { level: String(f.get('level')), themes, openings, habits: f.getAll('habit'), playName: String(f.get('play') || '').trim() || 'rapid', at: Date.now() };
+      c.mode = 'manual';
+      persist();
+      render();
+      window.scrollTo(0, 0);
+      return;
+    }
     if (e.target.id !== 'coach-form') return;
     e.preventDefault();
     const username = document.getElementById('coach-user').value.trim();
@@ -693,10 +894,10 @@ export function createCoach(ctx) {
     }
     if (e.target.dataset && e.target.dataset.coach === 'tick') {
       const c = coach();
-      const done = (c.done[weekStart()] ||= {});
+      const done = (c.done[e.target.dataset.wk || weekStart()] ||= {});
       if (e.target.checked) done[e.target.dataset.key] = true; else delete done[e.target.dataset.key];
       persist();
-      renderReport();
+      render();
       const plan = document.getElementById('coach-plan');
       if (plan) plan.scrollIntoView({ block: 'start' });
     }
@@ -707,14 +908,25 @@ export function createCoach(ctx) {
     if (!el || el.disabled || el.dataset.coach === 'tick') return;
     const c = coach();
     const act = el.dataset.coach;
-    if (act === 'change') { c.report = null; persist(); renderStart(); return; }
+    if (act === 'change') { c.report = null; c.mode = null; persist(); renderStart(); return; }
+    if (act === 'manual-form') { if (c.manual && c.mode !== 'manual' && el.dataset.edit !== '1') { c.mode = 'manual'; persist(); render(); } else renderManualForm(); return; }
+    if (act === 'manual-cancel') { render(); return; }
+    if (act === 'use-report') { c.mode = null; persist(); render(); return; }
+    if (act === 'copy-prompt') {
+      const box = document.getElementById('claude-prompt');
+      const done = () => { el.textContent = 'Copied'; setTimeout(() => { el.textContent = 'Copy prompt'; }, 2000); };
+      const fallback = () => { box.select(); document.execCommand('copy'); done(); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(box.value).then(done, fallback);
+      else fallback();
+      return;
+    }
     if (act === 'refresh') { runAnalysis({ username: c.username }); return; }
     if (act === 'build-rep') {
       el.disabled = true;
       try {
         const rep = await buildRepertoire(el.dataset.color, el.dataset.family);
         toast(`Added ${rep.name}: ${plural(R.stats(rep).positions, 'move')} to learn`);
-        renderReport();
+        render();
       } catch (err) { toast(err.message); el.disabled = false; }
       return;
     }

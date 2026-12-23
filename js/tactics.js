@@ -193,6 +193,9 @@ export function createTactics(ctx) {
       }).join('');
       const all = mixed(sets);
       list.insertAdjacentHTML('afterend', `
+      <div class="section-head"><h2 class="section-title">Drills</h2>
+        <p class="hint">Training that isn't puzzles: spot pins and forks against the clock, finish off winning positions, and play your openings into a real game.</p></div>
+      <div class="row"><a class="btn primary" href="#drills">Open drills</a><a class="btn" href="#drill-lines">Line spotter</a><a class="btn" href="#drill-forks">Fork finder</a><a class="btn" href="#drill-convert">Win it from here</a><a class="btn" href="#drill-spar">Opening sparring</a></div>
       <div class="section-head"><h2 class="section-title">Practise by theme</h2>
         <p class="hint">To work on one pattern. These tell you the theme up front; the levels above keep it hidden, like a real game.</p></div>
       <ul class="theme-grid">${Object.entries(WEAKNESSES).map(([id, w]) => {

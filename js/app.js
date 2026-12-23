@@ -11,6 +11,7 @@ import { PRESETS, buildPreset, mergeInto, trimExisting } from './presets.js';
 import { CUSTOM } from './custom.js';
 import { createTactics } from './tactics.js';
 import { createCoach } from './coach.js';
+import { createDrills } from './drills.js';
 import { play, soundOn, setSound } from './sound.js';
 
 const app = document.getElementById('app');
@@ -135,6 +136,7 @@ const arrowOf = (edge, kind) => ({ from: edge.uci.slice(0, 2), to: edge.uci.slic
 function route() {
   tactics.cleanup();
   coachView.cleanup();
+  drillsView.cleanup();
   if (session && session.timer) clearTimeout(session.timer);
   session = null;
   editor = null;
@@ -143,12 +145,13 @@ function route() {
   const h = location.hash.replace(/^#/, '');
   document.querySelectorAll('.topbar nav a').forEach((a) => {
     const target = a.getAttribute('href').slice(1);
-    const onTactics = h === 'tactics' || h.startsWith('puzzle');
+    const onTactics = h === 'tactics' || h.startsWith('puzzle') || h.startsWith('drill');
     const onCoach = h.startsWith('coach');
     a.classList.toggle('active', target === 'tactics' ? onTactics : target === 'coach' ? onCoach : !onTactics && !onCoach);
   });
   if (h === 'coach' || h.startsWith('coach-')) coachView.render(h);
   else if (h === 'tactics') tactics.renderIndex();
+  else if (h.startsWith('drill')) drillsView.render(h);
   else if (h === 'puzzle-new') tactics.renderEditor();
   else if (h === 'puzzle-paste') tactics.renderPaste();
   else if (h.startsWith('puzzles-')) tactics.renderSet(h.slice(8));
@@ -1209,6 +1212,7 @@ document.addEventListener('keydown', (e) => {
 
 const tactics = createTactics({ app, getData: () => data, persist, toast, esc, plural, go });
 const coachView = createCoach({ app, getData: () => data, persist, toast, esc, plural, go });
+const drillsView = createDrills({ app, getData: () => data, persist, esc, plural, go });
 
 const soundBtn = document.getElementById('sound-toggle');
 function showSound() {

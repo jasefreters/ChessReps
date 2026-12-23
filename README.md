@@ -42,6 +42,16 @@ you miss come back sooner.
   Refresh re-checks with new games. It uses the last two months when they
   hold 40+ games, compares opponents by their rating before each game, and
   only recommends a time control that you score better at.
+  My Coach also has a prompt to copy into Claude for a deeper written
+  analysis of your games, and a "Set up my plan myself" form (level,
+  weaknesses, openings, habits) for people without chess.com or who already
+  know what to work on.
+- **Drills** (Tactics page): Line spotter (tap every pinned piece against a
+  shrinking clock), Fork finder (tap every square with a safe fork), Win it
+  from here (convert a winning position against Stockfish, from your own
+  games once My Coach has scanned them, otherwise from the end of Lichess
+  puzzles) and Opening sparring (play your repertoire, then play on against
+  Stockfish at easy, medium or full strength).
 - **Practise by theme**: on the Tactics page, one set per weakness (pins and
   discoveries, forks and so on), with the theme shown up front. The levels
   keep themes hidden. My Coach's plan links to these at your level.
@@ -88,6 +98,7 @@ and pick the branch and the `/ (root)` folder. The site appears at
 | `js/store.js` | Saving, loading and backup validation |
 | `js/library.js`, `data/openings.json` | Named-opening search over the Lichess openings data |
 | `js/tactics.js`, `data/puzzles.json` | Puzzle sets, puzzle player and the puzzle setup board |
+| `js/drills.js` | Drills: Line spotter, Fork finder, Win it from here and Opening sparring |
 | `js/coach.js` | My Coach: chess.com/PGN loading, analysis, mistakes scan and weekly plan |
 | `js/samples.js` | Example repertoires loaded on first visit |
 | `js/pieces.js` | Piece images |

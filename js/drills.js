@@ -1,0 +1,656 @@
+// Drills: training that isn't puzzles.
+//   Line spotter     tap every pinned piece, against the clock
+//   Fork finder      tap every square where the side to move has a safe fork
+//   Win it from here convert a winning position against Stockfish
+//   Opening sparring play your repertoire, then play on against Stockfish
+// Positions come from the Lichess puzzle database (CC0) and from your own games.
+
+import { Chess } from './chesslib.js';
+import { Board } from './board.js';
+import { play } from './sound.js';
+import { analyse, stop as stopEngine, whiteScore } from './engine.js';
+import * as R from './repertoire.js';
+
+const V = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
+const ROUND = 10; // positions per tap-drill round
+const colorName = (c) => (c === 'w' ? 'White' : 'Black');
+const uci = (u) => ({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+
+export const DRILLS = {
+  lines: { name: 'Line spotter', text: 'Tap every piece that is pinned to its king or to a more valuable piece. The clock gets shorter as you get them right.' },
+  forks: { name: 'Fork finder', text: 'Tap every square where the side to move can attack two targets at once, safely. Fifteen seconds a position.' },
+  convert: { name: 'Win it from here', text: "You're clearly winning. Beat Stockfish from here: trade pieces, keep everything protected, no brilliancies needed." },
+  spar: { name: 'Opening sparring', text: 'Play your repertoire against its replies, then keep playing against Stockfish once the book runs out.' },
+};
+
+let posPromise = null;
+/** Every position along every puzzle solution, plus the final positions (where the solver is winning). */
+function loadPositions() {
+  if (!posPromise) {
+    posPromise = fetch(new URL('../data/puzzles.json', import.meta.url))
+      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+      .then((data) => {
+        const fens = new Set();
+        const ends = [];
+        const seen = new Set();
+        for (const cat of data.categories) for (const p of cat.puzzles) {
+          if (seen.has(p.id)) continue;
+          seen.add(p.id);
+          const c = new Chess(p.fen);
+          const moves = p.moves.split(' ');
+          let solver = null;
+          try {
+            for (const [i, m] of moves.entries()) {
+              c.move(uci(m));
+              if (i === 0) solver = c.turn();
+              if (!c.isGameOver()) fens.add(c.fen());
+            }
+          } catch { continue; }
+          if (!c.isGameOver() && solver) ends.push({ fen: c.fen(), me: solver, source: 'puzzle' });
+        }
+        return { fens: [...fens], ends };
+      })
+      .catch((err) => { posPromise = null; throw err; });
+  }
+  return posPromise;
+}
+
+const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+/** Pieces pinned by a bishop, rook or queen to their king or to a more valuable piece behind them. */
+export function findPins(fen) {
+  const board = new Chess(fen).board(); // board[0] is rank 8
+  const at = (f, r) => (f < 0 || f > 7 || r < 0 || r > 7 ? undefined : board[7 - r][f]);
+  const DIAG = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+  const ORTH = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  const out = [];
+  for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) {
+    const x = at(f, r);
+    if (!x || !'brq'.includes(x.type)) continue;
+    const dirs = x.type === 'b' ? DIAG : x.type === 'r' ? ORTH : [...DIAG, ...ORTH];
+    for (const [df, dr] of dirs) {
+      let ff = f + df;
+      let rr = r + dr;
+      let first = null;
+      while (at(ff, rr) !== undefined) {
+        const y = at(ff, rr);
+        if (y) {
+          if (!first) {
+            if (y.color === x.color || y.type === 'k') break;
+            first = y;
+          } else {
+            // A real pin: the piece behind is the king, or worth more than both the pinned piece and the pinner.
+            const pawnOnFile = first.type === 'p' && df === 0; // it can still push along the line
+            if (!pawnOnFile && y.color === first.color && (y.type === 'k' || (V[y.type] > V[first.type] && V[y.type] > V[x.type]))) {
+              out.push({ pinned: first.square, by: x.square, to: y.square });
+            }
+            break;
+          }
+        }
+        ff += df;
+        rr += dr;
+      }
+    }
+  }
+  return out;
+}
+
+/** Safe double attacks for the side to move: square -> { from, san, targets }. */
+export function findForks(fen) {
+  const c = new Chess(fen);
+  const me = c.turn();
+  const them = me === 'w' ? 'b' : 'w';
+  const out = new Map();
+  for (const mv of c.moves({ verbose: true })) {
+    if (mv.promotion && mv.promotion !== 'q') continue;
+    const b = new Chess(fen);
+    b.move(mv);
+    const val = V[mv.promotion || mv.piece];
+    const attackers = b.attackers(mv.to, them);
+    if (attackers.some((sq) => V[b.get(sq).type] < val)) continue; // a cheaper piece just takes it
+    if (attackers.length && !b.attackers(mv.to, me).length) continue; // hangs
+    const targets = [];
+    for (const row of b.board()) for (const x of row) {
+      if (!x || x.color !== them || x.type === 'p') continue;
+      if (!b.attackers(x.square, me).includes(mv.to)) continue;
+      if (x.type === 'k' || V[x.type] > val || !b.attackers(x.square, them).length) targets.push(x.square);
+    }
+    if (targets.length >= 2 && !out.has(mv.to)) out.set(mv.to, { from: mv.from, san: mv.san, targets });
+  }
+  return out;
+}
+
+export function createDrills(ctx) {
+  const { app, getData, persist, esc, plural, go } = ctx;
+  let board = null;
+  let s = null; // current drill state
+  const drills = () => (getData().drills ||= {});
+  const record = (kind) => (drills()[kind] ||= {});
+
+  function cleanup() {
+    if (s) { clearInterval(s.tick); clearTimeout(s.timer); s.token = -1; }
+    s = null;
+    board = null;
+    stopEngine();
+  }
+
+  function render(h) {
+    cleanup();
+    if (h === 'drills') return renderHub();
+    if (h === 'drill-lines' || h === 'drill-forks') return startTap(h.slice(6));
+    if (h === 'drill-convert') return startConvert();
+    if (h === 'drill-spar') return renderSparList();
+    if (h.startsWith('drill-spar-')) return startSpar(h.slice(11));
+    return renderHub();
+  }
+
+  // ------------------------------------------------------------ hub
+
+  function renderHub() {
+    const d = drills();
+    const best = {
+      lines: d.lines && d.lines.best ? `Best ${d.lines.best}/${ROUND}` : 'Not tried yet',
+      forks: d.forks && d.forks.best ? `Best ${d.forks.best}/${ROUND}` : 'Not tried yet',
+      convert: d.convert && d.convert.tried ? `${d.convert.won || 0} won of ${d.convert.tried}` : 'Not tried yet',
+      spar: d.spar && d.spar.games ? `${plural(d.spar.games, 'game')} played` : 'Not tried yet',
+    };
+    app.innerHTML = `
+    <section class="home">
+      <div class="today"><div class="today-text">
+        <p class="eyebrow">Drills</p>
+        <h1>Train the habits puzzles don't</h1>
+        <p class="sub">Spot pins and forks at a glance, finish off winning positions, and play your openings into a real game.</p>
+      </div></div>
+      <ul class="theme-grid drill-grid">${Object.entries(DRILLS).map(([id, x]) => `
+        <li><a class="theme-card" href="#drill-${id}"><strong>${esc(x.name)}</strong><span>${esc(x.text)}</span><span class="hint">${esc(best[id])}</span></a></li>`).join('')}
+      </ul>
+      <p class="hint">Positions from the Lichess puzzle database (public domain) and, for Win it from here, from your own games once My Coach has scanned them.</p>
+    </section>`;
+  }
+
+  function workspace(panelId = 'dr-panel') {
+    app.innerHTML = `
+    <section class="workspace">
+      <div class="board-col">
+        <div id="board" class="board-host"></div>
+        <div id="evalbar" class="evalbar off">
+          <div class="evalbar-track" aria-hidden="true"><span class="evalbar-white"></span></div>
+          <p class="evalbar-text"><strong id="eval-score">…</strong> <span id="eval-best"></span></p>
+        </div>
+      </div>
+      <aside class="panel" id="${panelId}" aria-live="polite"></aside>
+    </section>`;
+  }
+
+  function showEval(whiteCp, mate, text) {
+    const bar = document.getElementById('evalbar');
+    if (!bar) return;
+    bar.classList.remove('off');
+    const pct = mate ? (whiteCp > 0 ? 100 : 0) : 100 / (1 + Math.exp(-whiteCp / 250));
+    document.querySelector('.evalbar-white').style.width = `${pct.toFixed(1)}%`;
+    document.getElementById('eval-score').textContent = mate ? `${whiteCp > 0 ? '' : '-'}M${Math.abs(mate)}` : `${whiteCp > 0 ? '+' : ''}${(whiteCp / 100).toFixed(1)}`;
+    document.getElementById('eval-best').textContent = text || '';
+  }
+
+  // ------------------------------------------------------------ tap drills (Line spotter, Fork finder)
+
+  async function startTap(kind) {
+    workspace();
+    const panel = document.getElementById('dr-panel');
+    panel.innerHTML = '<p class="loading">Finding positions…</p>';
+    let pos;
+    try { pos = await loadPositions(); } catch { panel.innerHTML = "<p class=\"empty\">The positions couldn't be loaded. Check your connection and reload.</p>"; return; }
+    if (location.hash !== `#drill-${kind}`) return;
+    const picked = [];
+    for (const fen of shuffle(pos.fens.slice())) {
+      if (kind === 'lines') {
+        const p = findPins(fen);
+        const pinned = new Set(p.map((x) => x.pinned));
+        if (pinned.size >= 1 && pinned.size <= 3) picked.push({ fen, answers: pinned, pins: p });
+      } else {
+        const f = findForks(fen);
+        if (f.size >= 1 && f.size <= 2) picked.push({ fen, answers: new Set(f.keys()), forks: f });
+      }
+      if (picked.length >= ROUND) break;
+    }
+    board = new Board(document.getElementById('board'), { onSquareClick: tapSquare });
+    s = { kind, token: 1, items: picked, i: 0, score: 0, perfect: 0, limit: kind === 'lines' ? 30 : 15, chosen: new Set(), checked: false };
+    nextTap();
+  }
+
+  function nextTap() {
+    clearInterval(s.tick);
+    const item = s.items[s.i];
+    s.chosen = new Set();
+    s.checked = false;
+    const c = new Chess(item.fen);
+    board.marks = {};
+    board.setArrows([]);
+    board.setOrientation(s.kind === 'forks' ? c.turn() : 'w');
+    board.setGame(c);
+    s.deadline = Date.now() + s.limit * 1000;
+    s.tick = setInterval(() => {
+      const left = s.deadline - Date.now();
+      const bar = document.getElementById('dr-time');
+      if (bar) bar.style.width = `${Math.max(0, (left / (s.limit * 1000)) * 100)}%`;
+      if (left <= 0) checkTap();
+    }, 100);
+    renderTap();
+  }
+
+  function tapSquare(sq) {
+    if (!s || s.checked || !s.items) return;
+    if (s.chosen.has(sq)) { s.chosen.delete(sq); delete board.marks[sq]; } else { s.chosen.add(sq); board.marks[sq] = 'hint'; }
+    play('move');
+    board.render();
+    renderTap();
+  }
+
+  function checkTap() {
+    if (!s || s.checked) return;
+    clearInterval(s.tick);
+    s.checked = true;
+    const item = s.items[s.i];
+    let right = 0;
+    let wrong = 0;
+    board.marks = {};
+    for (const sq of item.answers) { if (s.chosen.has(sq)) { board.marks[sq] = 'good'; right++; } else board.marks[sq] = 'miss'; }
+    for (const sq of s.chosen) if (!item.answers.has(sq)) { board.marks[sq] = 'bad'; wrong++; }
+    const perfect = right === item.answers.size && !wrong;
+    if (s.kind === 'lines') board.setArrows(item.pins.map((p) => ({ from: p.by, to: p.to, kind: 'answer' })));
+    else board.setArrows([...item.forks.entries()].flatMap(([to, f]) => [{ from: f.from, to, kind: 'main' }, ...f.targets.map((t) => ({ from: to, to: t, kind: 'answer' }))]));
+    board.render();
+    play(perfect ? 'correct' : 'wrong');
+    if (perfect) { s.score++; s.limit = Math.max(8, s.limit - (s.kind === 'lines' ? 3 : 1)); } else s.limit = Math.min(s.kind === 'lines' ? 30 : 15, s.limit + 2);
+    const explain = s.kind === 'lines'
+      ? item.pins.map((p) => `${pieceName(item.fen, p.pinned)} on ${p.pinned} is pinned to the ${pieceName(item.fen, p.to).toLowerCase()} on ${p.to} by the ${pieceName(item.fen, p.by).toLowerCase()} on ${p.by}`).join('. ')
+      : [...item.forks.values()].map((f) => `${f.san} attacks ${f.targets.map((t) => `the ${pieceName(item.fen, t).toLowerCase()} on ${t}`).join(' and ')}`).join('. ');
+    s.result = { perfect, right, wrong, missed: item.answers.size - right, explain };
+    renderTap();
+  }
+
+  function pieceName(fen, sq) {
+    const p = new Chess(fen).get(sq);
+    const n = { p: 'Pawn', n: 'Knight', b: 'Bishop', r: 'Rook', q: 'Queen', k: 'King' }[p ? p.type : 'p'];
+    return p ? `${colorName(p.color)} ${n.toLowerCase()}`.replace(/^./, (x) => x.toUpperCase()) : n;
+  }
+
+  function renderTap() {
+    const panel = document.getElementById('dr-panel');
+    if (!panel || !s) return;
+    const info = DRILLS[s.kind];
+    if (!s.items.length) { panel.innerHTML = '<p class="empty">No positions found. Reload and try again.</p>'; return; }
+    const finished = s.checked && s.i === s.items.length - 1;
+    const item = s.items[s.i];
+    const turn = new Chess(item.fen).turn();
+    const ask = s.kind === 'lines'
+      ? `Tap every pinned piece, either colour (${item.answers.size} to find).`
+      : `${colorName(turn)} to move. Tap every square where ${colorName(turn)} has a safe fork (${item.answers.size} to find).`;
+    let status;
+    if (!s.checked) status = { tone: 'ask', title: `${s.i + 1} of ${s.items.length} · ${s.limit}s`, text: ask };
+    else if (s.result.perfect) status = { tone: 'good', title: 'All found', text: s.result.explain };
+    else status = { tone: 'bad', title: `${s.result.right} found${s.result.missed ? `, ${s.result.missed} missed` : ''}${s.result.wrong ? `, ${s.result.wrong} wrong` : ''}`, text: s.result.explain };
+    let summary = '';
+    if (finished) {
+      const r = record(s.kind);
+      r.rounds = (r.rounds || 0) + (s.saved ? 0 : 1);
+      const isBest = !s.saved && s.score > (r.best || 0);
+      if (!s.saved) { if (isBest) r.best = s.score; persist(); s.saved = true; s.wasBest = isBest; }
+      summary = `<div class="status tone-${s.score >= 8 ? 'good' : 'done'}"><p class="status-title">Round done: ${s.score} of ${s.items.length} perfect${s.wasBest ? ' · new best' : ''}</p>
+        <p class="status-text">${s.score >= 8 ? 'Sharp. Next round starts with a shorter clock if you keep it up.' : 'Look for pieces lined up with a king or queen behind them: that is where these hide in real games.'}</p></div>`;
+    }
+    panel.innerHTML = `
+      <a class="back" href="#drills">← Drills</a>
+      <div class="panel-head">
+        <p class="eyebrow">Drill</p>
+        <h2 class="panel-title">${esc(info.name)}</h2>
+        <p class="meta"><span>Score ${s.score}</span><span>Positions from the Lichess puzzle database</span></p>
+      </div>
+      <div class="dock">
+        <div class="bar drill-clock" aria-hidden="true"><span id="dr-time" style="width:${s.checked ? 0 : 100}%"></span></div>
+        <div class="status tone-${status.tone}"><p class="status-title">${esc(status.title)}</p><p class="status-text">${esc(status.text)}</p></div>
+        <div class="row dock-actions">
+          ${s.checked
+            ? (finished ? `<button class="btn primary" type="button" data-dr="again">Another round</button>` : `<button class="btn primary dock-next" type="button" data-dr="next">Next →</button>`)
+            : `<button class="btn primary" type="button" data-dr="check">Check</button>`}
+        </div>
+      </div>
+      ${summary}
+      <p class="hint">${esc(info.text)} Green: found. Orange: missed. Red: not ${s.kind === 'lines' ? 'pinned' : 'a safe fork'}.</p>`;
+  }
+
+  // ------------------------------------------------------------ Win it from here
+
+  async function startConvert() {
+    workspace();
+    const panel = document.getElementById('dr-panel');
+    panel.innerHTML = '<p class="loading">Finding a winning position…</p>';
+    let pos;
+    try { pos = await loadPositions(); } catch { panel.innerHTML = "<p class=\"empty\">The positions couldn't be loaded. Check your connection and reload.</p>"; return; }
+    if (location.hash !== '#drill-convert') return;
+    const own = ((getData().coach || {}).winPositions || []).map((p) => ({ ...p, source: 'game' }));
+    board = new Board(document.getElementById('board'), {
+      canMove: (c) => Boolean(s && s.awaiting && c === s.me),
+      onMove: convertMove,
+    });
+    s = { kind: 'convert', token: 1, queue: [...shuffle(own), ...shuffle(pos.ends.slice())], history: [] };
+    nextConvert();
+  }
+
+  async function nextConvert() {
+    const token = ++s.token;
+    const panel = document.getElementById('dr-panel');
+    while (s.queue.length) {
+      const cand = s.queue.shift();
+      const c = new Chess(cand.fen);
+      let r;
+      try { r = await analyse(cand.fen, { depth: 12, movetime: 600 }); } catch { panel.innerHTML = "<p class=\"empty\">The engine couldn't start on this device.</p>"; return; }
+      if (!s || s.token !== token) return;
+      const adv = (c.turn() === cand.me ? 1 : -1) * (r.mate != null ? (r.mate > 0 ? 99999 : -99999) : r.cp || 0);
+      if (adv < 250 || adv > 1200) continue; // not clearly winning, or already over
+      Object.assign(s, { start: cand, chess: c, me: cand.me, adv, moves: 0, over: null, awaiting: false, played: [] });
+      board.marks = {};
+      board.setArrows([]);
+      board.setOrientation(s.me);
+      board.setGame(c);
+      showEval((s.me === 'w' ? 1 : -1) * adv, null, 'Stockfish');
+      if (c.turn() !== s.me) engineConvert(); else { s.awaiting = true; renderConvert(); }
+      return;
+    }
+    panel.innerHTML = '<p class="empty">No more positions this time. Reload for a fresh set.</p>';
+  }
+
+  function convertMove(m) {
+    if (!s || !s.awaiting) return false;
+    let mv;
+    try { mv = s.chess.move(m); } catch { return false; }
+    s.played.push(mv.san);
+    s.moves++;
+    s.awaiting = false;
+    board.setGame(s.chess, [mv.from, mv.to]);
+    if (s.chess.isCheckmate()) return finishConvert('won', 'Checkmate. Converted!'), true;
+    if (s.chess.isDraw()) return finishConvert('slipped', 'That is a draw. The win slipped.'), true;
+    engineConvert();
+    return true;
+  }
+
+  async function engineConvert() {
+    const token = ++s.token;
+    renderConvert('Stockfish is thinking…');
+    const r = await analyse(s.chess.fen(), { movetime: 500 });
+    if (!s || s.token !== token) return;
+    // Stockfish is to move here, so its score is your advantage reversed.
+    const mine = r.mate != null ? (r.mate > 0 ? -99999 : 99999) : -(r.cp || 0);
+    s.adv = mine;
+    showEval((s.me === 'w' ? 1 : -1) * mine, r.mate != null ? Math.abs(r.mate) : null, `after ${plural(s.moves, 'move')}`);
+    if (r.mate != null && r.mate < 0) return finishConvert('won', `Stockfish sees a forced mate for you after ${plural(s.moves, 'move')}. Converted!`);
+    if (mine < 150 && s.moves > 0) return finishConvert('slipped', `Your advantage is down to ${(mine / 100).toFixed(1)}. The win slipped: take back and look for a safer move, or try again.`);
+    let mv = null;
+    try { mv = s.chess.move(uci(r.best)); } catch { mv = null; }
+    if (mv) { s.played.push(mv.san); board.setGame(s.chess, [mv.from, mv.to]); }
+    if (s.chess.isCheckmate()) return finishConvert('slipped', 'Checkmate. Stockfish turned it round.');
+    if (s.chess.isDraw()) return finishConvert('slipped', 'That is a draw. The win slipped.');
+    if (s.moves >= 60) return finishConvert('slipped', 'Still winning after 60 moves, but not finished. Look for trades that make it simple.');
+    s.awaiting = true;
+    renderConvert(mv ? `Stockfish played ${mv.san}.` : '');
+  }
+
+  function finishConvert(result, text) {
+    s.over = { result, text };
+    s.awaiting = false;
+    const r = record('convert');
+    if (!s.counted) { r.tried = (r.tried || 0) + 1; if (result === 'won') r.won = (r.won || 0) + 1; s.counted = true; persist(); }
+    play(result === 'won' ? 'success' : 'wrong');
+    renderConvert();
+  }
+
+  function convertBack() {
+    if (!s || !s.over || s.over.result === 'won') return;
+    s.token++;
+    stopEngine();
+    // Undo back to before your last move, so it's your turn again.
+    s.chess.undo();
+    if (s.chess.turn() !== s.me) s.chess.undo();
+    s.moves = Math.max(0, s.moves - 1);
+    s.over = null;
+    s.awaiting = true;
+    const h = s.chess.history({ verbose: true });
+    const lm = h[h.length - 1];
+    board.marks = {};
+    board.setGame(s.chess, lm ? [lm.from, lm.to] : null);
+    renderConvert('Move taken back. Try a safer move.');
+  }
+
+  function renderConvert(note = '') {
+    const panel = document.getElementById('dr-panel');
+    if (!panel || !s) return;
+    const st = s.over
+      ? { tone: s.over.result === 'won' ? 'good' : 'bad', title: s.over.result === 'won' ? 'Won' : 'Not converted', text: s.over.text }
+      : { tone: s.awaiting ? 'ask' : 'wait', title: s.awaiting ? `${colorName(s.me)} to move` : 'Stockfish is thinking', text: note || `You're about +${(s.adv / 100).toFixed(1)}. Win it: checkmate, or reach a position where Stockfish sees a forced mate for you.` };
+    const r = record('convert');
+    panel.innerHTML = `
+      <a class="back" href="#drills">← Drills</a>
+      <div class="panel-head">
+        <p class="eyebrow">Drill</p>
+        <h2 class="panel-title">Win it from here</h2>
+        <p class="meta"><span>${s.start.source === 'game' ? 'From one of your games' : 'From the end of a Lichess puzzle'}</span><span>${r.won || 0} won of ${r.tried || 0}</span></p>
+      </div>
+      <div class="dock">
+        <div class="status tone-${st.tone}"><p class="status-title">${esc(st.title)}<span class="dock-count">${plural(s.moves, 'move')}</span></p><p class="status-text">${esc(st.text)}</p></div>
+        <div class="row dock-actions">
+          ${s.over && s.over.result !== 'won' ? '<button class="btn" type="button" data-dr="cv-back">← Back</button>' : ''}
+          <button class="btn ghost" type="button" data-dr="cv-retry">Start again</button>
+          <button class="btn ${s.over ? 'primary' : ''} dock-next" type="button" data-dr="cv-next">New position →</button>
+        </div>
+      </div>
+      <p class="hint">How to convert: trade pieces (not pawns) when you're ahead, keep every piece protected, push your extra pawn once the board is quieter, and check what each move allows before you play it.</p>`;
+  }
+
+  // ------------------------------------------------------------ Opening sparring
+
+  const LEVEL = { easy: { skill: 2, name: 'Easy' }, medium: { skill: 7, name: 'Medium' }, hard: { skill: 20, name: 'Full strength' } };
+
+  function renderSparList() {
+    const reps = getData().repertoires;
+    const lvl = (drills().spar || {}).level || 'medium';
+    app.innerHTML = `
+    <section class="home">
+      <a class="back" href="#drills">← Drills</a>
+      <div class="section-head"><h2 class="section-title">Opening sparring</h2>
+        <p class="hint">${esc(DRILLS.spar.text)} If you play a move that isn't in your repertoire, you'll be shown the move you prepared.</p></div>
+      <div class="row"><label for="spar-level">Stockfish after the book</label>
+        <select id="spar-level">${Object.entries(LEVEL).map(([k, v]) => `<option value="${k}" ${k === lvl ? 'selected' : ''}>${v.name}</option>`).join('')}</select></div>
+      ${reps.length ? `<ul class="reps">${reps.map((r) => `
+        <li class="rep"><div class="rep-main"><h3>${esc(r.name)}</h3><p class="meta"><span>${r.color === 'w' ? 'White' : 'Black'}</span><span>${plural(R.stats(r).positions, 'move')}</span></p></div>
+          <div class="rep-actions"><a class="btn primary" href="#drill-spar-${esc(r.id)}">Spar</a></div></li>`).join('')}</ul>`
+        : '<p class="empty">No repertoires yet. Add one on the Repertoires page, or build one from My Coach.</p>'}
+    </section>`;
+  }
+
+  function startSpar(id) {
+    const rep = getData().repertoires.find((r) => r.id === id);
+    if (!rep) return go('drill-spar');
+    workspace();
+    const level = (drills().spar || {}).level || 'medium';
+    board = new Board(document.getElementById('board'), {
+      canMove: (c) => Boolean(s && s.awaiting && c === s.me),
+      onMove: sparMove,
+    });
+    s = { kind: 'spar', token: 1, rep, me: rep.color, level, chess: new Chess(), book: true, wrong: 0, awaiting: false, note: '', over: null, reach: new Map() };
+    board.setOrientation(s.me);
+    board.setGame(s.chess);
+    sparTurn();
+  }
+
+  /** How many of your prepared positions lie beyond a position: opponent replies with more preparation come up more often. */
+  function reach(key, depth = 0) {
+    if (s.reach.has(key)) return s.reach.get(key);
+    s.reach.set(key, 1);
+    let n = R.isUserPosition(s.rep, key) ? 1 : 0;
+    if (depth < 40) for (const [, e] of R.edges(s.rep, key)) n += reach(e.to, depth + 1);
+    s.reach.set(key, n);
+    return n;
+  }
+
+  function sparTurn() {
+    if (!s || s.over) return;
+    const c = s.chess;
+    if (c.isGameOver()) return endSpar();
+    const key = R.posKey(c.fen());
+    const options = s.book ? R.edges(s.rep, key) : [];
+    if (s.book && !options.length) {
+      s.book = false;
+      s.pending = `That's the end of your repertoire after ${plural(Math.ceil(c.history().length / 2), 'move')}. Now play on against Stockfish (${LEVEL[s.level].name}).`;
+    }
+    if (c.turn() === s.me) {
+      if (s.pending) { s.note = `${s.note ? `${s.note} ` : ''}${s.pending}`; s.pending = ''; }
+      s.awaiting = true;
+      return renderSpar();
+    }
+    s.awaiting = false;
+    renderSpar();
+    const token = ++s.token;
+    if (s.book) {
+      const weighted = options.map(([san, e]) => ({ san, w: Math.max(1, reach(e.to)) }));
+      let r = Math.random() * weighted.reduce((a, o) => a + o.w, 0);
+      const pick = weighted.find((o) => (r -= o.w) < 0) || weighted[0];
+      s.timer = setTimeout(() => { if (s && s.token === token) applySpar(pick.san, true); }, 350);
+    } else {
+      analyse(c.fen(), { movetime: 350, skill: LEVEL[s.level].skill }).then((r) => {
+        if (!s || s.token !== token) return;
+        applySpar(uci(r.best), false);
+      }).catch(() => { s.note = "The engine couldn't start on this device."; renderSpar(); });
+    }
+  }
+
+  function applySpar(m, fromBook) {
+    let mv;
+    try { mv = s.chess.move(m); } catch { return; }
+    board.setGame(s.chess, [mv.from, mv.to]);
+    s.note = `${s.pending ? `${s.pending} ` : ''}${fromBook ? `Your opponent played ${mv.san}.` : `Stockfish played ${mv.san}.`}`;
+    s.pending = '';
+    sparTurn();
+  }
+
+  function sparMove(m) {
+    if (!s || !s.awaiting) return false;
+    const c = s.chess;
+    const key = R.posKey(c.fen());
+    if (s.book) {
+      const prepared = R.edges(s.rep, key);
+      let test;
+      try { test = new Chess(c.fen()).move(m); } catch { return false; }
+      const hit = prepared.find(([san]) => san === test.san);
+      if (!hit) {
+        s.wrong++;
+        board.mark(m.to, 'bad', 600);
+        const [san, e] = prepared[0];
+        s.note = `Your repertoire plays ${san} here. Try again.`;
+        if (s.wrong >= 2) board.setArrows([{ from: e.uci.slice(0, 2), to: e.uci.slice(2, 4), kind: 'learn' }]);
+        renderSpar();
+        return false;
+      }
+      s.wrong = 0;
+      board.setArrows([]);
+    }
+    const mv = c.move(m);
+    s.awaiting = false;
+    board.setGame(c, [mv.from, mv.to]);
+    s.note = '';
+    sparTurn();
+    return true;
+  }
+
+  function sparBack() {
+    if (!s || s.book) return;
+    s.token++;
+    stopEngine();
+    s.over = null;
+    const c = s.chess;
+    c.undo();
+    if (c.turn() !== s.me && c.history().length) c.undo();
+    const h = c.history({ verbose: true });
+    const lm = h[h.length - 1];
+    board.setGame(c, lm ? [lm.from, lm.to] : null);
+    s.note = 'Move taken back.';
+    s.awaiting = c.turn() === s.me;
+    if (!s.awaiting) sparTurn(); else renderSpar();
+  }
+
+  async function endSpar(byUser = false) {
+    s.token++;
+    s.awaiting = false;
+    const c = s.chess;
+    const r = record('spar');
+    if (!s.counted) { r.games = (r.games || 0) + 1; s.counted = true; persist(); }
+    if (c.isCheckmate()) s.over = { tone: c.turn() === s.me ? 'bad' : 'good', text: c.turn() === s.me ? 'Checkmate. Stockfish wins.' : 'Checkmate. You win!' };
+    else if (c.isDraw()) s.over = { tone: 'done', text: 'Draw.' };
+    else s.over = { tone: 'wait', text: 'Stockfish is judging the position…' };
+    renderSpar();
+    if (!c.isGameOver()) {
+      const token = s.token;
+      const res = await analyse(c.fen(), { depth: 14, movetime: 1500 });
+      if (!s || s.token !== token) return;
+      const w = whiteScore(res, c.turn());
+      const mine = s.me === 'w' ? w : -w;
+      showEval(w, res.mate != null ? (c.turn() === 'w' ? res.mate : -res.mate) : null, 'final position');
+      s.over = {
+        tone: mine >= 100 ? 'good' : mine <= -100 ? 'bad' : 'done',
+        text: res.mate != null ? (mine > 0 ? 'Stockfish sees a forced mate for you.' : 'Stockfish sees a forced mate against you.') :
+          `You finished ${mine >= 0 ? '+' : ''}${(mine / 100).toFixed(1)} after ${plural(Math.ceil(c.history().length / 2), 'move')}. ${mine >= 100 ? 'Good game.' : mine <= -100 ? 'Look back at where it went wrong: was it in the book, or after?' : 'About level.'}`,
+      };
+      renderSpar();
+    }
+    if (byUser) play('success');
+  }
+
+  function renderSpar() {
+    const panel = document.getElementById('dr-panel');
+    if (!panel || !s) return;
+    const c = s.chess;
+    const moves = c.history();
+    const line = moves.map((m, i) => (i % 2 === 0 ? `${i / 2 + 1}. ${m}` : m)).join(' ');
+    const st = s.over
+      ? { tone: s.over.tone, title: 'Game over', text: s.over.text }
+      : { tone: s.awaiting ? 'ask' : 'wait', title: s.awaiting ? `${colorName(s.me)} to move` : (s.book ? 'Your opponent is replying' : 'Stockfish is thinking'), text: s.note || (s.book ? 'Play the move from your repertoire.' : 'Your move.') };
+    panel.innerHTML = `
+      <a class="back" href="#drill-spar">← Opening sparring</a>
+      <div class="panel-head">
+        <p class="eyebrow">${s.book ? 'In your repertoire' : `Against Stockfish · ${esc(LEVEL[s.level].name)}`}</p>
+        <h2 class="panel-title">${esc(s.rep.name)}</h2>
+        <p class="meta"><span>${s.me === 'w' ? 'You play White' : 'You play Black'}</span><span>${plural(Math.ceil(moves.length / 2), 'move')}</span></p>
+      </div>
+      <div class="dock">
+        <div class="status tone-${st.tone}"><p class="status-title">${esc(st.title)}</p><p class="status-text">${esc(st.text)}</p></div>
+        <div class="row dock-actions">
+          ${!s.book && !s.over ? `<button class="btn" type="button" data-dr="sp-back" ${s.awaiting ? '' : 'disabled'}>← Back</button>` : ''}
+          ${s.over ? '' : `<button class="btn ghost" type="button" data-dr="sp-finish" ${s.book ? 'disabled' : ''}>Finish here</button>`}
+          <button class="btn ${s.over ? 'primary' : 'ghost'} dock-next" type="button" data-dr="sp-new">New game</button>
+        </div>
+      </div>
+      ${line ? `<p class="line">${esc(line)}</p>` : ''}`;
+  }
+
+  // ------------------------------------------------------------ events
+
+  app.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-dr]');
+    if (!el || el.disabled || !s) return;
+    const act = el.dataset.dr;
+    if (act === 'check') checkTap();
+    else if (act === 'next') { s.i++; nextTap(); }
+    else if (act === 'again') render(`drill-${s.kind}`);
+    else if (act === 'cv-next') { stopEngine(); s.counted = false; nextConvert(); }
+    else if (act === 'cv-retry') { stopEngine(); s.queue.unshift(s.start); s.counted = false; s.moves = 0; nextConvert(); }
+    else if (act === 'cv-back') convertBack();
+    else if (act === 'sp-back') sparBack();
+    else if (act === 'sp-finish') endSpar(true);
+    else if (act === 'sp-new') startSpar(s.rep.id);
+  });
+
+  app.addEventListener('change', (e) => {
+    if (e.target.id === 'spar-level') { record('spar').level = e.target.value; persist(); }
+  });
+
+  return { render, cleanup };
+}

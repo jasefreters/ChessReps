@@ -58,7 +58,7 @@ function onLine(e) {
 
 /**
  * Search a position. Scores are from the side to move's point of view.
- * options: { depth, movetime (ms), searchmoves: ['e2e4'], onInfo(info) }
+ * options: { depth, movetime (ms), searchmoves: ['e2e4'], skill (0–20), onInfo(info) }
  * Resolves to { best, cp, mate, pv, depth }.
  */
 export function analyse(fen, options = {}) {
@@ -66,6 +66,8 @@ export function analyse(fen, options = {}) {
     await boot();
     return new Promise((resolve) => {
       current = { resolve, onInfo: options.onInfo, last: null };
+      // Skill Level 0–20 (20 = full strength). Set on every search so one weaker game doesn't weaken the rest.
+      worker.postMessage(`setoption name Skill Level value ${Number.isInteger(options.skill) ? options.skill : 20}`);
       worker.postMessage(`position fen ${fen}`);
       const parts = ['go'];
       if (options.depth) parts.push(`depth ${options.depth}`);

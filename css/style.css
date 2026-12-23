@@ -909,3 +909,20 @@ select { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-r
 .theme-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 8px; }
 .theme-card { display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); text-decoration: none; }
 .theme-card:hover { border-color: var(--accent); }
+/* Drills */
+.sq.mark-miss::before { box-shadow: inset 0 0 0 4px #d08a1a; background: rgba(208, 138, 26, 0.28); }
+.drill-clock { height: 8px; }
+.drill-clock span { transition: width 0.1s linear; }
+.drill-grid .theme-card span:not(.hint) { color: var(--muted); font-size: 0.92rem; }
+.drill-clock { max-width: none; }
+/* My Coach: Claude prompt and manual plan */
+.coach-claude summary { cursor: pointer; list-style-position: inside; }
+.coach-claude[open] summary { margin-bottom: 10px; }
+.coach-claude .steps { margin: 0 0 12px; padding-left: 1.3em; display: grid; gap: 6px; }
+.claude-prompt { width: 100%; font: 0.86rem/1.45 var(--font-mono); padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); color: var(--ink); resize: vertical; }
+.coach-manual-cta .section-title { margin-top: 0; }
+#manual-form fieldset { border: 0; padding: 0; margin: 0; }
+#manual-form legend { font-weight: 600; margin-bottom: 6px; }
+.manual-op { flex-wrap: nowrap; }
+.manual-op input { flex: 1; min-width: 0; }
+button.back.linklike { background: none; border: 0; padding: 0; cursor: pointer; font: inherit; color: var(--accent); }
