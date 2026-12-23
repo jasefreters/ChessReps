@@ -8,7 +8,7 @@ import { PIECES } from './pieces.js';
 import { play } from './sound.js';
 import { readDocx, findPuzzles } from './docimport.js';
 import { analyse, stop as stopEngine, whiteScore } from './engine.js';
-import { logActivity, activityOn } from './activity.js';
+import { logActivity, activityOn, logAttempt, logRating } from './activity.js';
 import { dayKey } from './srs.js';
 import { noteResult, dueIds, laterCount } from './review.js';
 import { explainPuzzle } from './explain.js';
@@ -30,7 +30,7 @@ function loadSets() {
 }
 
 /** The weakness each puzzle exploits, revealed once the puzzle is finished. */
-const WEAKNESSES = {
+export const WEAKNESSES = {
   hanging: { name: 'Unprotected pieces', text: 'A piece nobody defends can simply be taken, or attacked with tempo.' },
   line: { name: 'Pieces on the same line', text: 'Pieces lined up on a rank, file or diagonal invite pins, skewers and discovered attacks.' },
   king: { name: 'Exposed king', text: 'A king with few defenders or no escape squares is open to checks and mating attacks.' },
@@ -159,6 +159,7 @@ export function createTactics(ctx) {
       </div>
       ${backupCard()}
       ${reviewHtml()}
+      <p class="row"><a class="btn small ghost" href="#progress">Your progress →</a></p>
       <ul class="rep-list" id="tac-sets"><li class="empty">Loading puzzles…</li></ul>
 
       <div class="section-head">
@@ -399,9 +400,11 @@ export function createTactics(ctx) {
     const wasDue = Boolean(data.puzzleReview && data.puzzleReview[s.p.id]);
     noteResult(data, s.p.id, result);
     if (result !== 'clean' && !wasDue) s.sess.back++;
+    if (!s.again) logAttempt(data, s.p.weakness, result === 'clean');
     if (s.adaptive && !s.again) {
       s.target = Math.max(s.lo, Math.min(s.hi, s.target + { clean: 30, helped: -30, shown: -50 }[result]));
       (data.puzzleTargets ||= {})[s.setId] = s.target;
+      if (/^l\d$/.test(s.setId)) logRating(data, s.target);
     }
     persist();
   }
@@ -473,7 +476,7 @@ export function createTactics(ctx) {
       ${ss.back ? `<p class="hint">${plural(ss.back, 'puzzle')} you missed will come back tomorrow for review.</p>` : ''}
       <div class="row">
         ${met ? '<a class="btn primary" href="#coach" data-tac="sum-close">Back to My Coach →</a><button class="btn" type="button" data-tac="sum-close">Keep going</button>'
-          : '<button class="btn primary" type="button" data-tac="sum-close">Keep going</button><a class="btn ghost" href="#tactics" data-tac="sum-close">All puzzle sets</a>'}
+          : '<button class="btn primary" type="button" data-tac="sum-close">Keep going</button><a class="btn ghost" href="#progress" data-tac="sum-close">See your progress</a>'}
       </div>`;
     app.appendChild(d);
     d.addEventListener('close', () => d.remove());

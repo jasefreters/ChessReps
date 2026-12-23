@@ -5,6 +5,8 @@ import { importPgn, exportPgn } from './pgn.js';
 import { schedule, introduce, dayKey, startOfDay, DAY, MINUTE } from './srs.js';
 import { loadData, saveData, defaultData, normalize, backupDue, backupAsked, backupReason } from './store.js';
 import { enrolMistakes } from './review.js';
+import { seedHistory } from './activity.js';
+import { progressHtml, checkMilestones } from './progress.js';
 import { SAMPLES } from './samples.js';
 import { loadOpenings, searchOpenings, numbered, guessColor } from './library.js';
 import { isDue } from './srs.js';
@@ -40,6 +42,7 @@ if (!data) {
   persist();
 }
 if (enrolMistakes(data)) persist(); // puzzles from earlier scans of your games join the review
+if (seedHistory(data)) persist(); // Your progress starts from the two-week log
 
 const ui = { pendingDelete: null, pendingRemove: null, pendingRestore: null };
 let board = null;
@@ -50,7 +53,9 @@ let toastTimer = null;
 const REPLY_DELAY = 150;
 
 function persist() {
+  const earned = checkMilestones(data);
   storageOk = saveData(data);
+  earned.forEach((m, i) => setTimeout(() => toast(`🏅 Milestone: ${m.name}`), 900 + i * 2600)); // after any message the action itself shows, one at a time
   if (storageNote) storageNote.hidden = storageOk;
 }
 
@@ -149,10 +154,11 @@ function route() {
   document.querySelectorAll('.topbar nav a').forEach((a) => {
     const target = a.getAttribute('href').slice(1);
     const onTactics = h === 'tactics' || h.startsWith('puzzle') || h.startsWith('drill');
-    const onCoach = h.startsWith('coach');
+    const onCoach = h.startsWith('coach') || h === 'progress';
     a.classList.toggle('active', target === 'tactics' ? onTactics : target === 'coach' ? onCoach : !onTactics && !onCoach);
   });
   if (h === 'coach' || h.startsWith('coach-')) coachView.render(h);
+  else if (h === 'progress') renderProgress();
   else if (h === 'tactics') tactics.renderIndex();
   else if (h.startsWith('drill')) drillsView.render(h);
   else if (h === 'puzzle-new') tactics.renderEditor();
@@ -1209,6 +1215,10 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft') editorJump(Math.max(0, editor.sans.length - 1));
   if (e.key === 'Home') editorJump(0);
 });
+
+function renderProgress() {
+  app.innerHTML = `<section class="home"><a class="back" href="#coach">← My Coach</a>${progressHtml(data, esc)}</section>`;
+}
 
 /** The backup reminder: weekly, or after 50 puzzles, on the Repertoires, Tactics and Coach pages. */
 function backupCard() {

@@ -10,6 +10,7 @@ import { buildPreset, mergeInto } from './presets.js';
 import { analyse, stop as stopEngine } from './engine.js';
 import { activityOn } from './activity.js';
 import { dueIds, enrolMistakes } from './review.js';
+import { progressHtml } from './progress.js';
 import { dayKey } from './srs.js';
 
 const API = 'https://api.chess.com/pub/player/';
@@ -926,6 +927,7 @@ Keep it in plain words and only use figures from my games.`;
         <p class="meta"><span>Level ${LEVELS.indexOf(inp.lvl) + 1} · ${inp.lvl.name}</span><button class="linklike" type="button" data-coach="manual-form" data-edit="1">Edit plan</button></p>
       </div></div>
       ${planHtml(plan, true)}
+      ${progressHtml(getData(), esc)}
       ${backupCard()}
       <details class="about-plan">
         <summary>About this plan</summary>
@@ -1062,6 +1064,7 @@ Keep it in plain words and only use figures from my games.`;
         </div>
       </div>
       ${planHtml(plan, false)}
+      ${progressHtml(getData(), esc)}
       ${backupCard()}
       <div class="section-head"><h2 class="section-title">Your games</h2></div>
       <div class="row">

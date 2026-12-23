@@ -36,6 +36,8 @@ export function normalize(d) {
     ...(d.activity && typeof d.activity === 'object' ? { activity: d.activity } : {}), // what was finished each day (two weeks)
     ...(d.puzzleReview && typeof d.puzzleReview === 'object' ? { puzzleReview: d.puzzleReview } : {}), // missed puzzles and when they come back
     ...(d.puzzleTargets && typeof d.puzzleTargets === 'object' ? { puzzleTargets: d.puzzleTargets } : {}), // puzzle rating you're working at, per set
+    ...(d.history && typeof d.history === 'object' ? { history: d.history } : {}), // a small daily summary for Your progress (a year)
+    ...(d.milestones && typeof d.milestones === 'object' ? { milestones: d.milestones } : {}), // milestones earned, with the day
     repertoires,
   };
 }

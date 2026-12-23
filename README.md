@@ -64,6 +64,12 @@ you miss come back sooner.
 - **Endgame basics** (Drills): 11 textbook wins against full-strength
   Stockfish, each checked as a win: mate with queen, rook or two rooks,
   king and pawn endings and the Lucena, with the plan for each.
+- **Your progress** (My Coach, and `#progress`): streak and a 12-week
+  calendar, the puzzle rating you're working at over time, first-try rate
+  by weakness (your first 20 against your latest 20), openings learned,
+  endgames won and milestones (`js/progress.js`). A small daily summary is
+  kept for a year for this (`history` in saved data); the detailed log
+  still keeps two weeks.
 - **Backup reminder**: a week after you start practising, or after 50
   puzzles, the Repertoires, Tactics and Coach pages suggest saving a backup
   file, since everything lives in this browser only.

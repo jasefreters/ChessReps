@@ -102,3 +102,23 @@ test('every built-in puzzle gets a plain explanation of its key move', async () 
     assert.match(why, /^\S+ .+\.$/, p.id);
   }
 });
+
+test('Your progress keeps a daily summary for a year, and milestones are only announced when newly earned', async () => {
+  const { logActivity, logAttempt, logRating, seedHistory } = await import('../js/activity.js');
+  const { dayKey } = await import('../js/srs.js');
+  const real = Date.now;
+  let t = new Date(2026, 5, 1, 9).getTime();
+  Date.now = () => t;
+  try {
+    const d = { activity: { [dayKey(t - 864e5)]: { 'puzzles:any': 4, 'drill:lines': 1 } } };
+    assert.strictEqual(seedHistory(d), true);
+    assert.deepStrictEqual(d.history[dayKey(t - 864e5)], { p: 4, d: 1 });
+    assert.strictEqual(seedHistory(d), false); // only once
+    logActivity(d, 'puzzles:l2', 'puzzles:any');
+    logAttempt(d, 'fork', true); logAttempt(d, 'fork', false); logRating(d, 912.4);
+    assert.deepStrictEqual(d.history[dayKey(t)], { p: 1, w: { fork: [1, 2] }, r: 912 });
+    t += 30 * 864e5; logActivity(d, 'train:any');
+    assert.ok(d.history[dayKey(t - 30 * 864e5)], 'a month later the summary is still there');
+    assert.ok(!d.activity[dayKey(t - 30 * 864e5)], 'the detailed log keeps two weeks');
+  } finally { Date.now = real; }
+});

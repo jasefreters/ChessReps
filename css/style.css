@@ -1025,3 +1025,47 @@ dialog.summary .row { margin-top: 14px; }
 .endgame-list { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 10px; }
 .backup-ask { margin-block: 12px; }
 .think-row .btn { min-height: 44px; }
+
+/* Your progress */
+.progress { margin-top: 20px; }
+.pg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; margin-top: 10px; }
+.pg-card { padding: 14px 16px; display: grid; gap: 8px; align-content: start; }
+.pg-card .label { margin: 0; }
+.pg-wide { grid-column: 1 / -1; }
+.pg-streak { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 1.05rem; }
+.pg-big { margin: 0; font-size: 1.6rem; font-weight: 700; line-height: 1.2; }
+.pg-big .hint { font-size: 0.85rem; font-weight: 400; }
+.pg-change { font-size: 0.85rem; font-weight: 700; }
+.pg-change.up { color: var(--good); }
+.pg-change.down { color: var(--bad, #b3261e); }
+.pg-spark { width: 100%; height: auto; color: var(--accent); overflow: visible; }
+.pg-dot { fill: transparent; }
+.pg-dot:hover { fill: var(--accent); opacity: 0.25; }
+/* Calendar: one hue (the accent), five steps, light to dark */
+.cal-grid { display: grid; max-width: 400px; grid-template-rows: repeat(7, auto); grid-template-columns: auto repeat(12, minmax(0, 1fr)); grid-auto-flow: column; gap: 3px; align-items: center; }
+.cal-day { font-size: 0.68rem; line-height: 1; color: var(--muted); padding-right: 3px; }
+.cal-cell { display: block; aspect-ratio: 1; border-radius: 3px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
+.cal-cell.l1 { background: color-mix(in srgb, var(--accent) 28%, var(--surface)); box-shadow: none; }
+.cal-cell.l2 { background: color-mix(in srgb, var(--accent) 52%, var(--surface)); box-shadow: none; }
+.cal-cell.l3 { background: color-mix(in srgb, var(--accent) 76%, var(--surface)); box-shadow: none; }
+.cal-cell.l4 { background: var(--accent); box-shadow: none; }
+.cal-cell.is-today { outline: 2px solid var(--ink); outline-offset: 1px; }
+.cal-cell.future { background: none; box-shadow: none; }
+.cal-key { margin: 0; display: flex; align-items: center; gap: 3px; font-size: 0.72rem; color: var(--muted); }
+.cal-key .cal-cell { width: 12px; }
+/* Bars: fill is now, the thin mark is then */
+.pg-bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.pg-bars li { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label val" "bar bar"; gap: 3px 8px; font-size: 0.88rem; }
+.pg-bar-label { grid-area: label; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-bar-val { grid-area: val; white-space: nowrap; color: var(--muted); }
+.pg-bar-val strong { color: var(--ink); }
+.pg-bar { grid-area: bar; position: relative; height: 10px; border-radius: 5px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
+.pg-fill { position: absolute; inset: 0 auto 0 0; border-radius: 5px; background: var(--accent); min-width: 4px; }
+.pg-then { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink); border-radius: 1px; box-shadow: 0 0 0 2px var(--surface); }
+.pg-dots { margin: 0; display: flex; flex-wrap: wrap; gap: 5px; }
+.pg-dotmark { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 0.75rem; font-weight: 700; box-shadow: inset 0 0 0 2px var(--line); color: var(--surface); }
+.pg-dotmark.on { background: var(--good); box-shadow: none; }
+.pg-badges { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.pg-badges li { padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+.pg-badges li.on { color: var(--ink); border-color: var(--good); background: var(--good-soft); font-weight: 600; }
+.pg-grid > * { min-width: 0; }
