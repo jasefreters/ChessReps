@@ -36,11 +36,14 @@ export function normalize(d) {
 }
 
 export function loadData() {
+  let raw = null;
   try {
-    const raw = localStorage.getItem(KEY);
+    raw = localStorage.getItem(KEY);
     if (!raw) return null;
     return normalize(JSON.parse(raw));
   } catch {
+    // The page starts fresh and will save over KEY, so keep what couldn't be read: it may be repairable.
+    try { if (raw) localStorage.setItem(`${KEY}:unreadable`, raw); } catch { /* storage full or blocked */ }
     return null;
   }
 }

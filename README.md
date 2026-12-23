@@ -78,7 +78,11 @@ and pick the branch and the `/ (root)` folder. The site appears at
 | `js/tactics.js`, `data/puzzles.json` | Puzzle sets, puzzle player and the puzzle setup board |
 | `js/samples.js` | Example repertoires loaded on first visit |
 | `js/pieces.js` | Piece images |
-| `js/chesslib.js` | Loads [chess.js](https://github.com/jhlywa/chess.js) 1.4.0 from jsDelivr |
+| `js/chesslib.js` | Loads [chess.js](https://github.com/jhlywa/chess.js) 1.4.0 from `js/vendor/` |
+
+## Tests
+
+`node --test tests/*.test.js` (Node 22; the browser test needs Playwright with Chromium).
 
 ## Credits
 

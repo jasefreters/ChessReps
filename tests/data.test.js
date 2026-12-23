@@ -1,0 +1,75 @@
+// The parts that decide what you're taught and when: scheduling, saving, importing, and the puzzles themselves.
+import { test } from 'node:test';
+import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
+import { Chess } from '../js/chesslib.js';
+import { schedule, introduce, isDue, DAY, MINUTE, startOfDay } from '../js/srs.js';
+import { loadData, saveData, normalize, defaultData } from '../js/store.js';
+import * as R from '../js/repertoire.js';
+import { importPgn, exportPgn } from '../js/pgn.js';
+import { SAMPLES } from '../js/samples.js';
+
+const now = new Date(2026, 5, 1, 9).getTime(), mid = () => 0.5; // mid = no random spread
+
+test('a move learned right comes back after 1 day, 3 days, then longer; a miss comes back in a minute', () => {
+  let c = introduce(null, now);
+  assert.strictEqual(c.due, now + MINUTE);
+  const gaps = [];
+  let t = now;
+  for (let i = 0; i < 4; i++) { c = schedule(c, 'good', t, mid); gaps.push(c.interval); t = c.due; }
+  assert.deepStrictEqual(gaps, [1, 3, 8, 20]);
+  c = schedule(c, 'again', t, mid);
+  assert.strictEqual(c.due, t + MINUTE);
+  assert.strictEqual(c.state, 'learning');
+  assert.ok(c.ease < 2.5 && c.ease >= 1.3);
+  assert.ok(!isDue({ state: 'new', due: 0 }, t));
+});
+
+test('intervals are whole calendar days across a daylight-saving change', () => {
+  const t = new Date(2026, 9, 3, 22).getTime(); // the night NSW clocks go forward
+  const c = schedule(introduce(null, t), 'good', t, mid);
+  assert.strictEqual(new Date(c.due).getDate(), 4);
+  assert.strictEqual(c.due, startOfDay(c.due));
+  assert.ok(c.due - t < DAY);
+});
+
+test('saved data comes back the same, and data that cannot be read is kept, not lost', () => {
+  const m = new Map();
+  globalThis.localStorage = { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) };
+  const d = defaultData();
+  d.repertoires.push(R.createRepertoire({ name: 'Test', color: 'w' }));
+  assert.ok(saveData(d));
+  assert.deepStrictEqual(loadData(), d);
+  m.set('book-moves:v1', '{"repertoires": [');
+  assert.strictEqual(loadData(), null);
+  assert.strictEqual(m.get('book-moves:v1:unreadable'), '{"repertoires": [');
+  assert.throws(() => normalize({ hello: 1 }), /isn't a Book Moves backup/);
+});
+
+test('PGN with variations survives an export and import', () => {
+  const rep = R.createRepertoire({ name: 'T', color: 'b' });
+  const res = importPgn(rep, '1. e4 c6 2. d4 (2. Nc3 d5 3. Nf3) d5 3. e5 (3. exd5 cxd5) Bf5 *');
+  assert.deepStrictEqual(res.errors, []);
+  const again = R.createRepertoire({ name: 'T', color: 'b' });
+  importPgn(again, exportPgn(rep));
+  assert.deepStrictEqual(again.nodes, rep.nodes);
+  assert.strictEqual(R.lines(rep).length, 3);
+});
+
+test('the sample repertoires import with no illegal moves', () => {
+  for (const s of SAMPLES) assert.deepStrictEqual(importPgn(R.createRepertoire(s), s.pgn).errors, [], s.name);
+});
+
+test('every built-in puzzle is a legal position with a legal solution', () => {
+  const bad = [];
+  let n = 0;
+  for (const cat of JSON.parse(readFileSync(new URL('../data/puzzles.json', import.meta.url))).categories) for (const p of cat.puzzles) {
+    n++;
+    try {
+      const g = new Chess(p.fen);
+      for (const m of p.moves.split(' ')) g.move({ from: m.slice(0, 2), to: m.slice(2, 4), promotion: m[4] });
+    } catch (e) { bad.push(p.id + ': ' + e.message); }
+  }
+  assert.deepStrictEqual(bad, []);
+  assert.strictEqual(n, 484);
+});
