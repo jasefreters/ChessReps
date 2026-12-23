@@ -34,6 +34,8 @@ export function normalize(d) {
     ...(d.coach && typeof d.coach === 'object' ? { coach: d.coach } : {}), // My Coach summary and plan ticks
     ...(d.drills && typeof d.drills === 'object' ? { drills: d.drills } : {}), // drill best scores
     ...(d.activity && typeof d.activity === 'object' ? { activity: d.activity } : {}), // what was finished each day (two weeks)
+    ...(d.puzzleReview && typeof d.puzzleReview === 'object' ? { puzzleReview: d.puzzleReview } : {}), // missed puzzles and when they come back
+    ...(d.puzzleTargets && typeof d.puzzleTargets === 'object' ? { puzzleTargets: d.puzzleTargets } : {}), // puzzle rating you're working at, per set
     repertoires,
   };
 }

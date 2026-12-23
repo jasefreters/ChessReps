@@ -1000,3 +1000,25 @@ details.about-plan p { margin: 0 0 8px; }
   .dock-actions.done-actions:has(.btn:nth-child(4)) { grid-template-columns: 2fr 1fr 1fr 1fr; }
   .done-actions .big-next { flex: none; min-height: 44px; font-size: 0.95rem; }
 }
+
+/* Puzzles: why the key move works (after a miss), keys, review, summary */
+.status-why { margin: 4px 0 0; font-size: 0.9rem; line-height: 1.4; }
+.key-hint { display: none; margin: 0; font-size: 0.78rem; color: var(--muted); }
+@media (hover: hover) and (pointer: fine) and (min-width: 861px) { .key-hint { display: block; } }
+kbd { font: 600 0.75rem/1 var(--font-mono); padding: 2px 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: var(--surface); }
+.review-due { margin-bottom: 12px; }
+.review-due p:last-child { margin: 6px 0 0; }
+dialog.summary { max-width: min(92vw, 400px); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); padding: 20px; }
+dialog.summary::backdrop { background: rgba(0, 0, 0, 0.45); }
+dialog.summary h2 { margin: 0 0 12px; }
+dialog.summary p { margin: 0 0 10px; }
+.sum-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 12px; }
+.sum-stats div { padding: 8px 10px; border-radius: 8px; background: var(--bg); }
+.sum-stats dt { font-size: 0.78rem; color: var(--muted); }
+.sum-stats dd { margin: 0; font-size: 1.2rem; font-weight: 700; }
+dialog.summary .row { margin-top: 14px; }
+@media (max-width: 860px) {
+  /* On a phone the pinned bar is small: after a miss, show why instead of the move list (the moves stay on the board and below it). */
+  .dock:has(.status-why) .status-text, .dock:has(.status-why) .dock-weakness { display: none; }
+  .dock .status-why { font-size: 0.86rem; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+}

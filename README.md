@@ -52,6 +52,13 @@ you miss come back sooner.
   automatically, and its tasks tick themselves when finished on the site
   (a daily activity log in `js/activity.js`, kept for two weeks); tasks done
   elsewhere, like a chess.com game, are ticked by hand.
+- **Puzzle helpers**: after a miss, a sentence on why the key move works
+  (`js/explain.js`: mate, fork, pin, undefended piece, material won). Missed
+  puzzles come back 1, 3 and 7 days later (`js/review.js`) and join the
+  Coach plan for that day. Level and theme sets get a little harder after a
+  first-try solve and easier after a miss. Every 10 puzzles there's a short
+  summary, and on a computer Enter or → goes to the next puzzle, H gives a
+  hint and R retries.
 - **Drills** (Tactics page): Line spotter (tap every pinned piece against a
   shrinking clock), Fork finder (tap every square with a safe fork), Win it
   from here (convert a winning position against Stockfish, from your own

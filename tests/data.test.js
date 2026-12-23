@@ -73,3 +73,32 @@ test('every built-in puzzle is a legal position with a legal solution', () => {
   assert.deepStrictEqual(bad, []);
   assert.strictEqual(n, 484);
 });
+
+test('a missed puzzle comes back 1, 3 then 7 days later; a miss starts it again', async () => {
+  const { noteResult, dueIds } = await import('../js/review.js');
+  const { dayKey } = await import('../js/srs.js');
+  const real = Date.now;
+  let t = new Date(2026, 5, 1, 9).getTime();
+  Date.now = () => t;
+  try {
+    const d = {};
+    const days = (n) => { t += n * 864e5; };
+    noteResult(d, 'p1', 'helped');
+    assert.deepStrictEqual(dueIds(d), []); // not today
+    days(1); assert.deepStrictEqual(dueIds(d), ['p1']);
+    noteResult(d, 'p1', 'clean'); assert.strictEqual(d.puzzleReview.p1.due, dayKey(t + 3 * 864e5));
+    days(3); noteResult(d, 'p1', 'shown'); assert.deepStrictEqual(d.puzzleReview.p1, { due: dayKey(t + 864e5), step: 0 });
+    for (const gap of [1, 3, 7]) { days(gap); noteResult(d, 'p1', 'clean'); }
+    assert.deepStrictEqual(d.puzzleReview, {}); // learned: off the list
+    noteResult(d, 'p2', 'clean'); assert.deepStrictEqual(d.puzzleReview, {}); // first-try solves are never added
+  } finally { Date.now = real; }
+});
+
+test('every built-in puzzle gets a plain explanation of its key move', async () => {
+  const { explainPuzzle } = await import('../js/explain.js');
+  for (const cat of JSON.parse(readFileSync(new URL('../data/puzzles.json', import.meta.url))).categories) for (const p of cat.puzzles) {
+    const m = p.moves.split(' ');
+    const why = explainPuzzle({ fen: p.fen, lead: m[0], line: m.slice(1) });
+    assert.match(why, /^\S+ .+\.$/, p.id);
+  }
+});

@@ -10,6 +10,8 @@ import { readDocx, findPuzzles } from './docimport.js';
 import { analyse, stop as stopEngine, whiteScore } from './engine.js';
 import { logActivity, activityOn } from './activity.js';
 import { dayKey } from './srs.js';
+import { noteResult, dueIds, laterCount } from './review.js';
+import { explainPuzzle } from './explain.js';
 
 let setsPromise = null;
 function loadSets() {
@@ -135,6 +137,14 @@ export function createTactics(ctx) {
 
   // ------------------------------------------------------------ index
 
+  function reviewHtml() {
+    const due = dueIds(getData()).length;
+    const later = laterCount(getData());
+    if (due) return `<div class="status tone-ask review-due"><p class="status-title">${plural(due, 'missed puzzle')} to review</p>
+      <p class="status-text">Puzzles you got wrong, back for another go.</p><p><a class="btn primary" href="#puzzles-review">Review now</a></p></div>`;
+    return later ? `<p class="hint">${plural(later, 'missed puzzle')} will come back for review over the next week.</p>` : '';
+  }
+
   async function renderIndex() {
     const mine = getData().myPuzzles;
     const mineProg = progressFor(mine.map((p) => p.id));
@@ -147,6 +157,7 @@ export function createTactics(ctx) {
           <p class="sub">Choose a level. There's no label telling you what to look for, just like in a real game. Find what's wrong in your opponent's position, then look for checks, captures and threats. Hint shows which piece to move; Solution plays out the answer.</p>
         </div>
       </div>
+      ${reviewHtml()}
       <ul class="rep-list" id="tac-sets"><li class="empty">Loading puzzles…</li></ul>
 
       <div class="section-head">
@@ -221,7 +232,22 @@ export function createTactics(ctx) {
     let puzzles;
     let name;
     let blurb = '';
-    if (setId === 'mine' || setId.startsWith('set-')) {
+    if (setId === 'review') {
+      // Missed puzzles that are due again, from any set.
+      const ids = dueIds(getData());
+      const mine = new Map(getData().myPuzzles.map((p) => [p.id, p]));
+      let lich = new Map();
+      if (ids.some((id) => !mine.has(id))) {
+        app.innerHTML = '<p class="loading">Loading puzzles…</p>';
+        try { lich = new Map(mixed(await loadSets()).map((p) => [p.id, p])); } catch { lich = new Map(); }
+        if (location.hash !== hash) return;
+      }
+      const found = ids.filter((id) => mine.has(id) || lich.has(id));
+      puzzles = found.map((id, i) => (mine.has(id) ? fromMine(mine.get(id), i, found.length) : fromLichess(lich.get(id), i, found.length)));
+      name = 'Review · puzzles you missed';
+      blurb = 'Puzzles you got wrong come back 1, 3 and 7 days later. Solve one first try and it moves to the next gap; miss it and it starts again tomorrow.';
+      if (!puzzles.length) { toast('No missed puzzles are due today.'); return go('tactics'); }
+    } else if (setId === 'mine' || setId.startsWith('set-')) {
       const sid = setId === 'mine' ? null : setId.slice(4);
       const mine = getData().myPuzzles.filter((p) => !sid || p.setId === sid);
       puzzles = mine.map((p, i) => fromMine(p, i, mine.length));
@@ -273,7 +299,19 @@ export function createTactics(ctx) {
     });
     const prog = getData().puzzleProgress;
     const firstOpen = puzzles.findIndex((p) => !prog[p.id]);
-    s = { kind: 'player', setId, name, blurb, puzzles, i: firstOpen < 0 ? 0 : firstOpen, timer: null, engineUser: false, engineOn: false };
+    // Level and theme sets adjust to you: a little harder after a first-try solve, easier after a miss.
+    const adaptive = /^(l\d|theme-)/.test(setId) && puzzles.every((p) => Number(p.rating));
+    const ratings = puzzles.map((p) => Number(p.rating));
+    const saved = (getData().puzzleTargets || {})[setId];
+    s = {
+      kind: 'player', setId, name, blurb, puzzles, i: firstOpen < 0 ? 0 : firstOpen, timer: null, engineUser: false, engineOn: false,
+      adaptive, lo: Math.min(...ratings), hi: Math.max(...ratings), history: [],
+      sess: { n: 0, clean: 0, run: 0, best: 0, missed: {}, back: 0 },
+    };
+    if (adaptive) {
+      s.target = saved || ratings[s.i];
+      if (saved) s.i = closestOpen(-1);
+    }
     startPuzzle();
   }
 
@@ -356,6 +394,13 @@ export function createTactics(ctx) {
     const prev = data.puzzleProgress[s.p.id];
     if (!prev || RANK[result] > RANK[prev.result]) data.puzzleProgress[s.p.id] = { result, at: Date.now() };
     if (result !== 'shown') logActivity(data, `puzzles:${s.setId}`, 'puzzles:any');
+    const wasDue = Boolean(data.puzzleReview && data.puzzleReview[s.p.id]);
+    noteResult(data, s.p.id, result);
+    if (result !== 'clean' && !wasDue) s.sess.back++;
+    if (s.adaptive && !s.again) {
+      s.target = Math.max(s.lo, Math.min(s.hi, s.target + { clean: 30, helped: -30, shown: -50 }[result]));
+      (data.puzzleTargets ||= {})[s.setId] = s.target;
+    }
     persist();
   }
 
@@ -368,8 +413,69 @@ export function createTactics(ctx) {
     if (result !== 'shown') play('success');
     // Turn the analysis bar on once the puzzle is finished.
     if (!s.engineOn) { s.engineOn = true; showEvalBar(); }
+    s.why = result === 'clean' ? '' : explainPuzzle(s.p);
+    const ss = s.again ? { n: 1, missed: {} } : s.sess; // a retry doesn't count twice
+    ss.n++;
+    if (result === 'clean') { ss.clean++; ss.run++; ss.best = Math.max(ss.best, ss.run); } else {
+      ss.run = 0;
+      const w = weaknessOf(s.p);
+      if (w) ss.missed[w.name] = (ss.missed[w.name] || 0) + 1;
+    }
     const title = { clean: 'Solved first try', helped: 'Solved', shown: 'Solution' }[result];
     setStatus(title, solutionText(s.p), result === 'shown' ? 'done' : 'good');
+    if (ss.n % 10 === 0) { const me = s; setTimeout(() => { if (s === me && s.done) showSummary(); }, 900); }
+  }
+
+  /** The unattempted puzzle nearest your current target rating (not the one on the board). */
+  function closestOpen(skip) {
+    const prog = getData().puzzleProgress;
+    let best = -1;
+    let gap = Infinity;
+    s.puzzles.forEach((p, i) => {
+      if (i === skip || prog[p.id]) return;
+      const g = Math.abs(Number(p.rating) - s.target);
+      if (g < gap) { gap = g; best = i; }
+    });
+    return best < 0 ? (skip + 1) % s.puzzles.length : best;
+  }
+
+  function goNext() {
+    s.again = false;
+    s.history.push(s.i);
+    s.i = s.adaptive && s.done ? closestOpen(s.i) : (s.i + 1) % s.puzzles.length;
+    startPuzzle();
+  }
+
+  function goPrev() {
+    s.again = false;
+    s.i = s.history.length ? s.history.pop() : (s.i - 1 + s.puzzles.length) % s.puzzles.length;
+    startPuzzle();
+  }
+
+  /** Every 10 puzzles: how it went, then back to the plan or keep going. */
+  function showSummary() {
+    const ss = s.sess;
+    const g = planGoal();
+    const met = g && g.have >= g.need;
+    const missed = Object.entries(ss.missed).sort((a, b) => b[1] - a[1])[0];
+    const d = document.createElement('dialog');
+    d.className = 'summary';
+    d.setAttribute('aria-labelledby', 'sum-title');
+    d.innerHTML = `
+      <h2 id="sum-title">${plural(ss.n, 'puzzle')} done</h2>
+      <dl class="sum-stats">
+        <div><dt>First try</dt><dd>${ss.clean} of ${ss.n}</dd></div>
+        <div><dt>Best run</dt><dd>${ss.best} in a row</dd></div>
+      </dl>
+      ${missed ? `<p>Most missed: <strong>${esc(missed[0])}</strong> (${missed[1]}).</p>` : '<p>Nothing missed. Well played.</p>'}
+      ${ss.back ? `<p class="hint">${plural(ss.back, 'puzzle')} you missed will come back tomorrow for review.</p>` : ''}
+      <div class="row">
+        ${met ? '<a class="btn primary" href="#coach" data-tac="sum-close">Back to My Coach →</a><button class="btn" type="button" data-tac="sum-close">Keep going</button>'
+          : '<button class="btn primary" type="button" data-tac="sum-close">Keep going</button><a class="btn ghost" href="#tactics" data-tac="sum-close">All puzzle sets</a>'}
+      </div>`;
+    app.appendChild(d);
+    d.addEventListener('close', () => d.remove());
+    d.showModal();
   }
 
   function hint() {
@@ -636,6 +742,7 @@ export function createTactics(ctx) {
     if (!s.thinking) setTimeout(evalSoon, 0);
     const n = s.puzzles.length;
     const pr = progressFor(s.puzzles.map((p) => p.id));
+    panel.dataset.puzzle = s.p.id;
     const res = getData().puzzleProgress[s.p.id];
     const badge = res ? `<span class="side-chip">${{ clean: 'Solved first try', helped: 'Solved with help', shown: 'Solution seen' }[res.result]}</span>` : '';
     panel.innerHTML = `
@@ -651,6 +758,7 @@ export function createTactics(ctx) {
         <div class="status tone-${s.status.tone}">
           <p class="status-title">${esc(s.status.title)}<span class="dock-count">${s.p.rating ? `Rated ${esc(s.p.rating)} · ` : ''}${s.i + 1}/${n}</span></p>
           <p class="status-text">${esc(s.status.text)}</p>
+          ${s.done && s.why && !s.free ? `<p class="status-why">${esc(s.why)}</p>` : ''}
           ${s.done && weaknessOf(s.p) ? `<p class="dock-weakness">Weakness: <strong>${esc(weaknessOf(s.p).name)}</strong></p>` : ''}
         </div>
         ${s.done && !s.free ? doneActions() : `<div class="row dock-actions">
@@ -664,6 +772,7 @@ export function createTactics(ctx) {
           <button class="btn ${s.done && s.free ? 'primary' : ''} dock-next" type="button" data-tac="next" ${n > 1 ? '' : 'disabled'}>Next →</button>
         </div>`}
       </div>
+      <p class="key-hint">Keys: <kbd>Enter</kbd> or <kbd>→</kbd> next · <kbd>H</kbd> hint · <kbd>R</kbd> retry</p>
       <div class="row">
         <button class="btn ghost" type="button" data-tac="prev" ${n > 1 ? '' : 'disabled'}>← Previous puzzle</button>
         <button class="btn ${s.engineOn ? '' : 'ghost'}" type="button" data-tac="engine" aria-pressed="${s.engineOn}">Engine: ${s.engineOn ? 'on' : 'off'}</button>
@@ -1233,9 +1342,10 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
   const handlers = {
     hint: () => hint(),
     solution: () => showSolution(),
-    retry: () => startPuzzle(),
-    next: () => { s.i = (s.i + 1) % s.puzzles.length; startPuzzle(); },
-    prev: () => { s.i = (s.i - 1 + s.puzzles.length) % s.puzzles.length; startPuzzle(); },
+    retry: () => { s.again = true; startPuzzle(); },
+    next: () => goNext(),
+    prev: () => goPrev(),
+    'sum-close': (el) => { const d = el.closest('dialog'); if (d) d.close(); },
     delete: (el) => {
       const id = el.dataset.id;
       if (!s || s.confirm !== id) {
@@ -1387,6 +1497,20 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
   });
   app.addEventListener('input', (e) => {
     if (s && s.kind === 'editor' && e.target.id === 'pe-title') s.title = e.target.value;
+  });
+
+  // Keys on a computer: Enter or → for the next puzzle once this one's done, H for a hint, R to retry.
+  document.addEventListener('keydown', (e) => {
+    if (!s || s.kind !== 'player' || !document.getElementById('pz-panel')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea, select, [contenteditable]')) return;
+    if (document.querySelector('dialog[open]')) return;
+    const k = e.key.toLowerCase();
+    if ((k === 'enter' || k === 'arrowright') && s.done && !s.free) {
+      if (k === 'enter' && e.target.closest('button, a')) return; // the focused button handles Enter itself
+      e.preventDefault();
+      goNext();
+    } else if (k === 'h' && s.awaiting && !s.hinted && !s.free) hint();
+    else if (k === 'r') { s.again = true; startPuzzle(); }
   });
 
   return { renderIndex, renderSet, renderEditor, renderPaste, cleanup };

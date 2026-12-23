@@ -9,6 +9,7 @@ import { loadOpenings } from './library.js';
 import { buildPreset, mergeInto } from './presets.js';
 import { analyse, stop as stopEngine } from './engine.js';
 import { activityOn } from './activity.js';
+import { dueIds } from './review.js';
 import { dayKey } from './srs.js';
 
 const API = 'https://api.chess.com/pub/player/';
@@ -429,6 +430,12 @@ export function createCoach(ctx) {
           <span class="task-body"><span class="task-text">${esc(t.text)}</span>${!compact && t.sub ? `<span class="task-sub">${esc(t.sub)}</span>` : ''}</span>${countText}</a>${mark}</li>`;
     };
 
+    // Missed puzzles due again today join today's list (at the end, so ticks on other tasks keep their place).
+    const reviewDone = activityOn(getData(), dateOf(today))['puzzles:review'] || 0;
+    const reviewN = Math.min(10, dueIds(getData()).length + reviewDone);
+    if (reviewN && !plan[today].some((t) => t.href === '#puzzles-review')) {
+      plan[today] = [...plan[today], { text: `Review ${plural(reviewN, 'missed puzzle')}`, sub: 'puzzles you got wrong, back for another go', href: '#puzzles-review', track: { key: 'puzzles:review', n: reviewN }, mins: reviewN }];
+    }
     const tasks = plan[today];
     const goals = Object.fromEntries(tasks.filter((t) => t.track && t.track.key.startsWith('puzzles:')).map((t) => [t.track.key, t.track.n]));
     const goalDay = dateOf(today);
