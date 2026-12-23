@@ -93,7 +93,8 @@ you miss come back sooner.
   a row, down after 2 wrong. Scores in `drills.<game>`.
   The Coach plan adds two of them each week, picked from the kinds of
   mistakes in your games (or the weaknesses chosen in a manual plan), plus
-  Find the defence (when your games show attacks you allowed, or on Friday
+  Blunder check (first choice when you move too fast or leave pieces
+  undefended), Find the defence (when your games show attacks you allowed, or on Friday
   in place of plain puzzles), Blindfold boards when there are lots of mistakes, Analyse my last game
   after each chess.com game, and Guess the move as the rest-day extra. Each
   answer is logged as `think:<game>` so those tasks tick themselves.

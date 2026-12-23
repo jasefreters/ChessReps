@@ -307,6 +307,8 @@ export function createCoach(ctx) {
     const n = (re) => Object.entries(kinds).filter(([k]) => re.test(k)).reduce((a, [, v]) => a + v, 0);
     const has = (...ids) => ids.filter((x) => picked.includes(x)).length * 5;
     const score = {
+      // Blunder check: the check before every move, for players who move too fast or leave pieces loose.
+      scan: n(/left a piece undefended/) + has('rushing', 'hanging') + (picked.includes('rushing') ? 1 : 0),
       threat: n(/left a piece undefended|opponent's check/) + has('hanging', 'quick'),
       defend: n(/allowed/) + has('king'),
       judge: n(/moved a piece where/) + has('rushing', 'trapped'),
@@ -381,6 +383,7 @@ export function createCoach(ctx) {
       judge: { text: 'Good move or blunder? One round', sub: 'check a move before you play it', n: 10, mins: 5 },
       plan: { text: 'Plan finder: 5 positions', sub: 'choose the plan in quiet positions', n: 5, mins: 6 },
       winning: { text: "Who's winning? 10 pairs", sub: 'judge a position at a glance', n: 10, mins: 5 },
+      scan: { text: 'Blunder check: 10 positions', sub: 'see every capture and check before you move', n: 10, mins: 5 },
       defend: { text: 'Find the defence: 5 positions', sub: 'only one move holds', n: 5, mins: 6 },
       blind: { text: 'Blindfold boards: 5 positions', sub: 'see the board without the pieces', n: 5, mins: 6 },
     };
