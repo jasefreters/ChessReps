@@ -561,6 +561,7 @@ export function createCoach(ctx) {
     if (w && THEMES[w] && !tasks.some((t) => String(t.href || '').includes(w))) items.push({ href: `#puzzles-theme-${w}`, text: `Puzzles: ${THEMES[w].name}`, why: 'Your weakest spot so far' });
     const plays = tasks.some((t) => String(t.href || '').includes('chess.com/play'));
     items.push(plays ? { href: '#warmup', text: 'Warm up before your game', why: '3 minutes: easy puzzles and your main line' } : { href: '#quick', text: 'Only got 5 minutes?', why: 'Due openings, your weakest puzzles and a thinking game' });
+    items.push({ href: '#drill-strengths', text: 'What works for you', why: 'Practise the choices you already make well' });
     items.push({ href: '#daily', text: `Daily challenge${dailyDone(getData()) ? ' ✓' : ''}`, why: 'One puzzle, the same for everyone. Share it with your mates' });
     return `
       <section class="card extras" aria-labelledby="extras-title">

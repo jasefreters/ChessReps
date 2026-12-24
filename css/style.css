@@ -1221,18 +1221,6 @@ dialog.summary .row { margin-top: 14px; }
 }
 @media (max-width: 370px) { .topbar nav { gap: 8px; } .topbar nav a, .sound-toggle { font-size: 0.76rem; } }
 
-/* Compact streak card: the 12-week strip sits beside the streak */
-.streak-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; }
-.streak-text { display: grid; gap: 2px; min-width: 0; }
-.streak-text p { margin: 0; }
-.streak-cal { display: grid; gap: 4px; justify-items: end; }
-.streak-card .cal-grid { grid-template-columns: auto repeat(12, 11px); grid-template-rows: repeat(7, 11px); gap: 2px; max-width: none; }
-.streak-card .cal-cell { width: 11px; height: 11px; border-radius: 2px; }
-.streak-card .cal-day { font-size: 0.6rem; }
-.streak-card .cal-cell.is-today { outline-width: 1.5px; }
-.streak-card .cal-key .cal-cell { width: 9px; height: 9px; }
-.streak-card .cal-key { font-size: 0.66rem; }
-
 /* Extra for you today (optional) */
 .extras { display: grid; gap: 8px; }
 .extras .section-title { margin: 0; }
@@ -1283,3 +1271,23 @@ dialog.summary .row { margin-top: 14px; }
 .month-nav { flex-wrap: nowrap; margin-left: auto; }
 @media (max-width: 520px) { .month-card .wk-head .label { flex: 1 0 100%; } .month-nav { margin-left: 0; } .month-name { min-width: 0; flex: 1; } }
 @media print { body.print-month #toast { display: none !important; } }
+
+/* Streak card: the last 28 days in one row */
+.streak-card { display: grid; gap: 8px; }
+.streak-card .pg-streak { margin: 0; font-size: 1.15rem; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.streak-card .pg-streak .hint { font-size: 0.85rem; }
+.streak-card > .hint { margin: 0; }
+.cal-grid.days-row { display: grid; grid-template-columns: repeat(28, minmax(0, 1fr)); grid-template-rows: auto; grid-auto-flow: row; gap: 4px; max-width: none; }
+.days-row .cal-cell { width: auto; height: auto; aspect-ratio: 1; max-height: 34px; border-radius: 4px; cursor: pointer; }
+.days-row .cal-cell.is-today { outline-width: 2px; }
+.days-ends { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 0.75rem; color: var(--muted); }
+.days-ends .cal-key .cal-cell { width: 10px; height: 10px; }
+@media (max-width: 600px) { .cal-grid.days-row { grid-template-columns: repeat(14, minmax(0, 1fr)); } }
+
+/* What works for you */
+.works-card { display: grid; gap: 4px; margin: 4px 0 8px; border-color: var(--accent); }
+.strengths { display: grid; gap: 6px; margin-bottom: 12px; }
+.strength-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.tk-why { display: block; font-size: 0.8rem; color: var(--muted); margin-top: 3px; font-weight: 400; }
+.cand-list { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.cand-list li.chosen { text-decoration: underline; text-underline-offset: 3px; }

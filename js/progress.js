@@ -9,7 +9,6 @@ import { WEAKNESSES } from './tactics.js';
 
 const DAY = 864e5;
 const pct = (v) => `${Math.round(v * 100)}%`;
-const DAY_LETTERS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 const units = (h) => (h ? (h.p || 0) + (h.d || 0) * 5 + Math.ceil((h.t || 0) / 5) : 0);
 const level = (u) => (u <= 0 ? 0 : u < 5 ? 1 : u < 10 ? 2 : u < 20 ? 3 : 4);
 const fmtDay = (k) => new Date(`${k}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
@@ -110,24 +109,21 @@ function bestsHtml(data, esc) {
   }).join('')}</ul>`;
 }
 
-function calendarHtml(hist) {
+/** The last 28 days as one row of squares, today at the right. Tap a day to see what was done. */
+function daysRowHtml(hist) {
   const now = new Date();
   now.setHours(12, 0, 0, 0);
-  const todayIdx = (now.getDay() + 6) % 7;
-  const start = now.getTime() - (todayIdx + 7 * 11) * DAY; // Monday, 11 weeks before this one
   const cells = [];
-  for (let i = 0; i < 84; i++) {
-    const t = start + i * DAY;
-    const k = dayKey(t);
-    if (t > now.getTime()) { cells.push('<span class="cal-cell future" aria-hidden="true"></span>'); continue; }
+  for (let i = 27; i >= 0; i--) {
+    const k = dayKey(now.getTime() - i * DAY);
     const h = hist[k];
     const bits = h ? [h.p && `${h.p} puzzle${h.p === 1 ? '' : 's'}`, h.t && `${h.t} opening move${h.t === 1 ? '' : 's'}`, h.d && `${h.d} drill${h.d === 1 ? '' : 's'}`].filter(Boolean) : [];
     const label = `${fmtDay(k)}: ${bits.length ? bits.join(', ') : 'nothing'}`;
-    cells.push(`<span class="cal-cell l${level(units(h))}${k === dayKey(now.getTime()) ? ' is-today' : ''}" title="${label}" role="img" aria-label="${label}"></span>`);
+    cells.push(`<span class="cal-cell l${level(units(h))}${i === 0 ? ' is-today' : ''}" title="${label}" role="img" aria-label="${label}"></span>`);
   }
   return `
-    <div class="cal-grid">${DAY_LETTERS.map((d, i) => `<span class="cal-day" aria-hidden="true">${i % 2 ? '' : d}</span>`).join('')}${cells.join('')}</div>
-    <p class="cal-key" aria-hidden="true">Less <span class="cal-cell l0"></span><span class="cal-cell l1"></span><span class="cal-cell l2"></span><span class="cal-cell l3"></span><span class="cal-cell l4"></span> More</p>`;
+    <div class="cal-grid days-row">${cells.join('')}</div>
+    <div class="days-ends" aria-hidden="true"><span>4 weeks ago</span><span class="cal-key">Less <span class="cal-cell l0"></span><span class="cal-cell l1"></span><span class="cal-cell l2"></span><span class="cal-cell l3"></span><span class="cal-cell l4"></span> More</span><span>Today</span></div>`;
 }
 
 function ratingHtml(hist, data) {
@@ -267,12 +263,10 @@ export function progressHtml(data, esc) {
       </div>
       ${monthCardHtml(data)}
       <div class="card pg-card pg-wide streak-card">
-        <div class="streak-text">
-          <p class="pg-streak"><strong>${st.current ? `🔥 ${st.current}-day streak` : 'No streak yet: train today to start one'}</strong></p>
-          <p class="hint">${st.days} day${st.days === 1 ? '' : 's'} trained · best streak ${st.best}</p>
-          <p class="hint">Last 12 weeks. Tap a day to see what you did.</p>
-        </div>
-        <div class="streak-cal">${calendarHtml(hist)}</div>
+        <p class="pg-streak"><strong>${st.current ? `🔥 ${st.current}-day streak` : 'No streak yet: train today to start one'}</strong>
+          <span class="hint">best ${st.best} · ${st.days} day${st.days === 1 ? '' : 's'} trained</span></p>
+        ${daysRowHtml(hist)}
+        <p class="hint">Tap a day to see what you did.</p>
       </div>
       <div class="card pg-card">
         <h3 class="label">Puzzle rating you're working at</h3>

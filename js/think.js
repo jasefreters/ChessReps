@@ -13,6 +13,9 @@ import { Board } from './board.js';
 import { analyse, stop as stopEngine } from './engine.js';
 import { logActivity } from './activity.js';
 import { explainPuzzle } from './explain.js';
+import * as R from './repertoire.js';
+import { WEAKNESSES } from './tactics.js';
+import { explainMove } from './why.js';
 
 export const THINK = {
   threat: { name: "What's the threat?", text: "Before every move, ask what your opponent wants. Play the move they're threatening, then see Stockfish's answer to it." },
@@ -26,6 +29,11 @@ export const THINK = {
   scan: { name: 'Blunder check', text: 'Before you move, see everything: tap every square where a capture or a check can happen. Your side first, then both sides.' },
   knight: { name: 'Knight routes', text: "Take the knight to the marked square in the fewest moves, without landing where an enemy pawn can take it." },
   theirplan: { name: "What's their plan?", text: "Your opponent is about to move. Guess what they're planning, then watch the game to see if you were right." },
+  strengths: { name: 'What works for you', text: 'Practise the choices you make best in your games: your best opening, trading, attacking and picking candidate moves.', page: true },
+  wopen: { name: 'Play your best opening on', text: 'Your repertoire has run out of moves. Pick the best of three plans.', hidden: true, back: '#drill-strengths' },
+  wtrade: { name: 'Trade or keep?', text: "You're better. Trade pieces, or keep them on?", hidden: true, back: '#drill-strengths' },
+  wattack: { name: 'Attack or make safe?', text: 'An attacking move or a safe one: which is better here?', hidden: true, back: '#drill-strengths' },
+  wcand: { name: 'Candidate moves', text: 'Pick three moves you would consider, then choose one.', hidden: true, back: '#drill-strengths' },
   daily: { name: 'Daily challenge', text: 'One puzzle a day, the same for everyone. Share your result with your mates.', hidden: true },
   race: { name: 'Endgame races', text: 'Checkmate with a queen or rook against Stockfish within a set number of moves. Fewer spare moves each level.' },
 };
@@ -47,7 +55,7 @@ const fmt = (v) => (Math.abs(v) >= 2900 ? (v > 0 ? 'winning (mate)' : 'lost (mat
 const san = (fen, u) => { try { return new Chess(fen).move(uci(u)).san; } catch { return u; } };
 
 /** Max level for each game; you go up after 3 right in a row and down after 2 wrong in a row. */
-const MAX = { threat: 3, winning: 7, judge: 3, blind: 5, guess: 1, plan: 2, defend: 2, count: 5, race: 5, scan: 3, knight: 4, theirplan: 1, daily: 1 };
+const MAX = { threat: 3, winning: 7, judge: 3, blind: 5, guess: 1, plan: 2, defend: 2, count: 5, race: 5, scan: 3, knight: 4, theirplan: 1, daily: 1, wopen: 3, wtrade: 3, wattack: 3, wcand: 3 };
 const GAPS = [0, 700, 450, 300, 200, 130, 80, 50]; // Who's winning: the smallest gap at each level (centipawns)
 const BLIND = [null, { n: 7, secs: 10 }, { n: 10, secs: 8 }, { n: 14, secs: 7 }, { n: 20, secs: 6 }, { n: 32, secs: 5 }];
 
@@ -151,7 +159,7 @@ export function createThink(ctx) {
     const r = rec(s.kind);
     p.dataset.fen = (s.item && (s.item.fen || (s.item.p && s.item.p.fen) || (s.item.c && s.item.c.fen()))) || '';
     p.innerHTML = `
-      <a class="back" href="#drills">← Drills</a>
+      <a class="back" href="${THINK[s.kind].back || '#drills'}">← ${THINK[s.kind].back ? 'What works for you' : 'Drills'}</a>
       <div class="panel-head">
         <p class="eyebrow">${s.kind === 'daily' ? `Daily challenge #${dailyNumber()}` : 'Thinking game'}</p>
         <h2 class="panel-title">${esc(s.kind === 'daily' ? "Today's puzzle" : THINK[s.kind].name)}</h2>
@@ -168,6 +176,7 @@ export function createThink(ctx) {
     cleanup();
     const my = token;
     if (!THINK[kind]) return false;
+    if (kind === 'strengths') { renderStrengths(); return true; }
     layout(kind === 'winning');
     const p = document.getElementById('tk-panel');
     p.innerHTML = '<p class="loading">Setting up…</p>';
@@ -183,7 +192,7 @@ export function createThink(ctx) {
     if (!s) return;
     if (s.tick) clearInterval(s.tick);
     if (s.timer) clearTimeout(s.timer);
-    ({ threat: nextThreat, winning: nextWinning, judge: nextJudge, blind: nextBlind, guess: nextGuess, plan: nextPlan, defend: nextDefend, count: nextCount, race: nextRace, scan: nextScan, knight: nextKnight, theirplan: nextTheirPlan, daily: startDaily })[s.kind]();
+    ({ threat: nextThreat, winning: nextWinning, judge: nextJudge, blind: nextBlind, guess: nextGuess, plan: nextPlan, defend: nextDefend, count: nextCount, race: nextRace, scan: nextScan, knight: nextKnight, theirplan: nextTheirPlan, daily: startDaily, wopen: nextChoice, wtrade: nextChoice, wattack: nextChoice, wcand: nextCand })[s.kind]();
   }
 
   const fresh = (list) => {
@@ -1303,6 +1312,316 @@ export function createThink(ctx) {
     step();
   }
 
+  // ------------------------------------------------------------ What works for you
+
+  /** Your strengths, from My Coach's report or manual ratings, your puzzles and your thinking games. */
+  function strengthsOf() {
+    const d = getData();
+    const c = d.coach || {};
+    const out = [];
+    const a = c.report && c.report.analysis;
+    let bestOpening = null;
+    if (a && a.openings) {
+      for (const col of ['w', 'b']) for (const o of a.openings[col] || []) {
+        if (o.n >= 5 && o.family !== 'Unknown opening' && (!bestOpening || o.score > bestOpening.score)) bestOpening = { ...o, color: col };
+      }
+      if (bestOpening && bestOpening.score >= 0.5) out.push({ id: 'opening', text: `You score ${Math.round(bestOpening.score * 100)}% with the ${bestOpening.family} as ${bestOpening.color === 'w' ? 'White' : 'Black'} (${bestOpening.n} games).` });
+    }
+    const r = (c.mode === 'manual' && c.manual ? c.manual.ratings : c.report && c.report.ratings) || {};
+    const live = r.Rapid || r.Blitz;
+    if (r.Daily && live && r.Daily - live >= 100) out.push({ id: 'time', text: `You play about ${Math.round((r.Daily - live) / 10) * 10} points stronger with time to think (Daily ${r.Daily}, ${r.Rapid ? 'Rapid' : 'Blitz'} ${live}).` });
+    const byW = {};
+    for (const h of Object.values(d.history || {})) for (const [w, [dc, dn]] of Object.entries(h.w || {})) { const x = (byW[w] ||= [0, 0]); x[0] += dc; x[1] += dn; }
+    const top = Object.entries(byW).filter(([, [, n]]) => n >= 10).map(([w, [c2, n]]) => [w, c2 / n]).sort((x, y) => y[1] - x[1])[0];
+    if (top && top[1] >= 0.6) out.push({ id: 'puzzles', text: `Your best puzzle area: ${(WEAKNESSES[top[0]] || {}).name || top[0]} (${Math.round(top[1] * 100)}% first try).` });
+    const games = Object.entries(THINK).filter(([k, x]) => !x.page && (d.drills || {})[k] && d.drills[k].tried >= 10).map(([k]) => [k, d.drills[k].right / d.drills[k].tried]).sort((x, y) => y[1] - x[1])[0];
+    if (games && games[1] >= 0.6) out.push({ id: 'game', text: `Your best thinking game: ${THINK[games[0]].name} (${Math.round(games[1] * 100)}% right).` });
+    return { list: out, bestOpening };
+  }
+
+  /** The repertoire for your best opening, else your most-practised one. */
+  function bestRep() {
+    const d = getData();
+    const reps = d.repertoires || [];
+    if (!reps.length) return null;
+    const { bestOpening: o } = strengthsOf();
+    if (o) {
+      const r = reps.find((x) => x.presetId === `coach:${o.color}:${o.family}`) || reps.find((x) => x.color === o.color && x.name.startsWith(o.family.split(' ')[0]));
+      if (r) return r;
+    }
+    const known = (x) => Object.values(x.cards || {}).filter((cd) => cd && cd.state !== 'new').length;
+    const own = (x) => (String(x.presetId || '').startsWith('coach:') ? 1 : 0); // a tie goes to one My Coach built for you
+    return [...reps].sort((x, y) => known(y) - known(x) || own(y) - own(x))[0];
+  }
+
+  function renderStrengths() {
+    cleanup();
+    const st = strengthsOf();
+    const rep = bestRep();
+    const d = getData().drills || {};
+    const acts = ['wopen', 'wtrade', 'wattack', 'wcand'];
+    // Lead with the activity that fits your biggest strength.
+    if (st.list.some((x) => x.id === 'time')) acts.sort((x) => (x === 'wcand' ? -1 : 0));
+    const line = (k) => (d[k] && d[k].tried ? `${d[k].right || 0} of ${d[k].tried} right · level ${d[k].level || 1}` : 'Not tried yet');
+    app.innerHTML = `
+    <section class="home">
+      <a class="back" href="#drills">← Drills</a>
+      <div class="section-head"><h1 class="panel-title">What works for you</h1>
+        <p class="sub">Practise the choices you're already good at in your games, so you make them more often.</p></div>
+      <div class="card strengths">
+        <h2 class="label">Your strengths</h2>
+        ${st.list.length ? `<ul class="strength-list">${st.list.map((x) => `<li>💪 ${esc(x.text)}</li>`).join('')}</ul>`
+          : '<p class="hint">Scan your games on My Coach, solve some puzzles or play the thinking games, and your strengths show here.</p>'}
+      </div>
+      <ul class="theme-grid drill-grid">${acts.map((k) => `
+        <li><a class="theme-card" href="#drill-${k}"><strong>${esc(THINK[k].name)}</strong><span>${esc(k === 'wopen' && rep ? `${THINK[k].text} From your ${rep.name}.` : THINK[k].text)}</span><span class="hint">${esc(line(k))}</span></a></li>`).join('')}
+      </ul>
+      <p class="hint">Stockfish 17.1 judges every choice, on this device. Each position takes a few seconds to check.</p>
+    </section>`;
+  }
+
+  const GAP = [0, 150, 80, 40]; // how much worse the other choices are, by level (centipawns)
+
+  /** Each move's score for the side to move, checked one at a time. */
+  async function scoreMoves(fen, moves, depth = 10) {
+    const out = [];
+    for (const m of moves) {
+      const r = await analyse(fen, { depth, movetime: 700, searchmoves: [ucis(m)] });
+      out.push({ m, v: sc(r) });
+    }
+    return out;
+  }
+
+  /** A position from your best repertoire's last move, with you to move. */
+  async function openingPosition() {
+    const rep = bestRep();
+    if (!rep) return null;
+    const ls = R.lines(rep).filter((l) => l.moves && l.moves.length >= 4);
+    if (!ls.length) return null;
+    const l = pick(ls);
+    const c = new Chess(R.keyToFen(rep.root));
+    let last = null;
+    for (const m of l.moves) { const mv = c.move(m); last = { from: mv.from, to: mv.to }; }
+    if (c.turn() !== rep.color) {
+      const r = await analyse(c.fen(), { depth: 10, movetime: 500 });
+      if (!r.best) return null;
+      const mv = c.move(uci(r.best));
+      last = { from: mv.from, to: mv.to };
+    }
+    if (c.isGameOver()) return null;
+    return { fen: c.fen(), last, me: rep.color, line: l.moves, rep: rep.name };
+  }
+
+  async function buildChoice(kind) {
+    const L = level(kind);
+    for (let tries = 0; tries < 14; tries++) {
+      if (!s || s.kind !== kind) return null;
+      let base;
+      if (kind === 'wopen') {
+        base = await openingPosition();
+        if (!base) return { none: true };
+      } else {
+        // Trade or keep? needs a position where you're better and a like-for-like trade is on offer.
+        const V2 = V;
+        const pool = kind === 'wtrade'
+          ? s.data.pos.filter((x) => x.s >= 100 && new Chess(x.fen).moves({ verbose: true }).some((m) => m.captured && m.piece !== 'p' && m.piece !== 'k' && V2[m.captured] === V2[m.piece]))
+          : s.data.pos;
+        const p = pick(fresh(pool));
+        s.seen.add(p.fen);
+        const c0 = new Chess(p.fen);
+        if (c0.inCheck()) continue;
+        base = { fen: p.fen, me: p.turn, last: null };
+      }
+      const c = new Chess(base.fen);
+      const legal = c.moves({ verbose: true });
+      let opts = null;
+      if (kind === 'wopen') {
+        const best = await analyse(base.fen, { depth: 12, movetime: 900 });
+        const bm = legal.find((m) => ucis(m) === best.best);
+        if (!bm) continue;
+        const bestCat = planCategory(c, bm) || 'other';
+        const label = (m) => PLAN_NAMES[planCategory(c, m)] || (m.captured ? `Take on ${m.to}` : /[+#]/.test(m.san) ? 'Give check' : 'Improve a piece');
+        const others = shuffle(legal.filter((m) => m !== bm && planCategory(c, m) && planCategory(c, m) !== bestCat)).slice(0, 6);
+        const scored = (await scoreMoves(base.fen, others, 9)).filter((x) => x.v <= sc(best) - GAP[L]);
+        const byCat = new Map();
+        for (const x of scored) { const k = planCategory(c, x.m); if (!byCat.has(k)) byCat.set(k, x); }
+        const two = [...byCat.values()].slice(0, 2);
+        if (two.length < 2) continue;
+        opts = [{ m: bm, v: sc(best), label: label(bm) }, ...two.map((x) => ({ ...x, label: label(x.m) }))];
+      } else if (kind === 'wtrade') {
+        const trades = legal.filter((m) => m.captured && m.piece !== 'p' && m.piece !== 'k' && V[m.captured] === V[m.piece]);
+        const keeps = legal.filter((m) => !m.captured && !/[+#]/.test(m.san));
+        if (!trades.length || keeps.length < 3) continue;
+        const tr = (await scoreMoves(base.fen, trades.slice(0, 3), 10)).sort((x, y) => y.v - x.v)[0];
+        const kr = await analyse(base.fen, { depth: 10, movetime: 900, searchmoves: keeps.map(ucis) });
+        const km = keeps.find((m) => ucis(m) === kr.best);
+        if (!km) continue;
+        const kv = sc(kr);
+        if (Math.abs(tr.v - kv) < [0, 100, 50, 20][L] || Math.max(tr.v, kv) < 80) continue;
+        opts = [{ m: tr.m, v: tr.v, label: 'Trade pieces' }, { m: km, v: kv, label: 'Keep the pieces on' }];
+      } else {
+        const attacks = legal.filter((m) => /\+/.test(m.san) || ['king', 'storm'].includes(planCategory(c, m)));
+        const safes = legal.filter((m) => !/[+#]/.test(m.san) && !m.captured && ['improve', 'castle'].includes(planCategory(c, m)) && !attacks.includes(m));
+        if (attacks.length < 1 || safes.length < 2) continue;
+        const ar = await analyse(base.fen, { depth: 10, movetime: 900, searchmoves: attacks.map(ucis) });
+        const sr = await analyse(base.fen, { depth: 10, movetime: 900, searchmoves: safes.map(ucis) });
+        const am = attacks.find((m) => ucis(m) === ar.best);
+        const sm = safes.find((m) => ucis(m) === sr.best);
+        if (!am || !sm) continue;
+        if (Math.abs(sc(ar) - sc(sr)) < [0, 120, 60, 20][L]) continue;
+        opts = [{ m: am, v: sc(ar), label: 'Attack' }, { m: sm, v: sc(sr), label: 'Make safe' }];
+      }
+      return { ...base, opts: shuffle(opts), best: Math.max(...opts.map((o) => o.v)) };
+    }
+    return null;
+  }
+
+  async function nextChoice() {
+    const kind = s.kind;
+    const my = token;
+    s.item = { loading: true };
+    s.answered = false;
+    boards = [new Board(document.getElementById('board'))];
+    panel(`${status('wait', 'Finding a position…', 'Stockfish is checking each choice. This takes a few seconds.')}<p class="loading">Thinking…</p>`);
+    const it = await buildChoice(kind);
+    if (my !== token || !s) return;
+    if (!it || it.none) {
+      panel(status('ask', it && it.none ? 'No repertoire yet' : "Couldn't find a position", it && it.none ? 'Add or build a repertoire first (Repertoires, or My Coach), then come back.' : 'Try again in a moment.') + nextBtn('Try again'));
+      return;
+    }
+    s.item = it;
+    boards[0].setOrientation(it.me);
+    boards[0].setGame(new Chess(it.fen), it.last);
+    choicePanel();
+  }
+
+  function choicePanel(pickI = null) {
+    const it = s.item;
+    const kind = s.kind;
+    const ask = {
+      wopen: [`Your ${it.rep || 'repertoire'} ends here`, `You're ${colorName(it.me)}. Which plan is best now?`],
+      wtrade: [`You're ${colorName(it.me)} and better here`, 'Trade a pair of pieces, or keep them on the board?'],
+      wattack: [`You're ${colorName(it.me)} to move`, 'Go for the attack, or make your position safe first?'],
+    }[kind];
+    const tol = [0, 60, 40, 25][level(kind)];
+    let body;
+    if (pickI === null) {
+      body = status('ask', ask[0], ask[1]);
+    } else {
+      const o = it.opts[pickI];
+      const ok = o.v >= it.best - tol;
+      const close = it.opts.every((x) => x.v >= it.best - tol);
+      body = status(ok ? 'good' : 'bad', close ? 'Both are fine here' : ok ? 'Good choice' : 'Not the best choice',
+        close ? 'Stockfish rates them almost the same. Pick the one you understand better.' : `${ok ? 'Stockfish agrees.' : `Stockfish prefers ${esc(it.opts.find((x) => x.v === it.best).m.san)}.`} ${kind === 'wtrade' ? (it.opts.find((x) => x.v === it.best).label === 'Trade pieces' ? 'Trading when ahead leaves fewer pieces to defend with, and your extra material counts for more.' : 'Keeping pieces on is better here: a trade would let your opponent off the hook.') : kind === 'wattack' ? (it.opts.find((x) => x.v === it.best).label === 'Attack' ? 'The attack works because your pieces are ready for it.' : 'Making safe first is better: the attack doesn\'t quite work yet.') : ''}`);
+    }
+    body += `<div class="tk-plans">${it.opts.map((o, i) => {
+      const why = pickI === null ? '' : `<span class="tk-why">${esc(fmt(o.v))} · ${esc(explainMove(it.fen, o.m.san, { mine: true }))}</span>`;
+      const cls = pickI === null ? '' : o.v === it.best ? 'right' : i === pickI ? 'wrong' : '';
+      return `<button class="tk-plan ${cls}" type="button" data-tk="choice" data-i="${i}" ${pickI !== null ? 'disabled' : ''}><strong>${esc(o.label)}</strong><span>with ${esc(o.m.san)}</span>${why}</button>`;
+    }).join('')}</div>`;
+    if (pickI !== null) body += nextBtn();
+    panel(body);
+  }
+
+  function answerChoice(i) {
+    const it = s.item;
+    if (!it || it.loading || s.answered) return;
+    s.answered = true;
+    const tol = [0, 60, 40, 25][level(s.kind)];
+    const ok = it.opts[i].v >= it.best - tol;
+    s.tried++;
+    if (ok) s.right++;
+    score(s.kind, ok);
+    boards[0].setArrows(it.opts.map((o, j) => ({ from: o.m.from, to: o.m.to, kind: o.v === it.best ? 'main' : j === i ? 'answer' : 'alt' })));
+    choicePanel(i);
+  }
+
+  // Candidate moves: pick up to three moves on the board (they aren't played), then choose one.
+  async function nextCand() {
+    const p = pick(fresh(s.data.pos.filter((x) => !new Chess(x.fen).inCheck())));
+    s.seen.add(p.fen);
+    s.item = { fen: p.fen, me: p.turn, cands: [], stage: 'pick' };
+    s.answered = false;
+    const b = new Board(document.getElementById('board'), {
+      canMove: (col) => Boolean(s && s.item.stage === 'pick' && col === s.item.me),
+      onMove: (m) => {
+        const it = s.item;
+        let mv;
+        try { mv = new Chess(it.fen).move(m); } catch { return false; }
+        const at = it.cands.findIndex((x) => x.san === mv.san);
+        if (at >= 0) it.cands.splice(at, 1); else if (it.cands.length < 3) it.cands.push(mv);
+        candDraw();
+        candPanel();
+        return false; // the move isn't played: it's only a candidate
+      },
+    });
+    boards = [b];
+    b.setOrientation(p.turn);
+    b.setGame(new Chess(p.fen));
+    candPanel();
+  }
+
+  function candDraw() {
+    const it = s.item;
+    const b = boards[0];
+    b.setGame(new Chess(it.fen));
+    b.setArrows(it.stage === 'done'
+      ? [{ ...uci(it.best), kind: 'main' }, ...it.cands.filter((m) => ucis(m) !== it.best).map((m) => ({ from: m.from, to: m.to, kind: m === it.chosen ? 'answer' : 'alt' }))]
+      : it.cands.map((m) => ({ from: m.from, to: m.to, kind: 'learn' })));
+  }
+
+  function candPanel() {
+    const it = s.item;
+    const tol = [0, 80, 50, 30][level('wcand')];
+    let body;
+    if (it.stage === 'pick') {
+      body = status('ask', `You're ${colorName(it.me)}. Pick up to three candidate moves`, 'Make each move on the board: it shows as an arrow but isn\'t played. Look at checks, captures and threats for both sides first. Make a move again to remove it.')
+        + `<p class="tk-clock"><strong>${it.cands.length}</strong> of 3 picked${it.cands.length ? `: ${it.cands.map((m) => esc(m.san)).join(', ')}` : ''}</p>`
+        + `<div class="row dock-actions"><button class="btn primary" type="button" data-tk="cand-done" ${it.cands.length ? '' : 'disabled'}>Choose one →</button></div>`;
+    } else if (it.stage === 'checking') {
+      body = status('wait', 'Stockfish is checking…', 'Comparing your candidates with its best move.') + '<p class="loading">Thinking…</p>';
+    } else if (it.stage === 'choose') {
+      body = status('ask', 'Now choose your move', 'Of your candidates, which would you play?')
+        + `<div class="tk-plans">${it.cands.map((m, i) => `<button class="tk-plan" type="button" data-tk="cand-pick" data-i="${i}"><strong>${esc(m.san)}</strong></button>`).join('')}</div>`;
+    } else {
+      const found = it.cands.some((m) => it.scores[ucis(m)] >= it.bestV - tol);
+      const ok = it.scores[ucis(it.chosen)] >= it.bestV - tol;
+      body = status(ok ? 'good' : found ? 'ok' : 'bad', ok ? 'Good: that\'s a top move' : found ? 'You found it, then chose another' : 'The best move wasn\'t on your list',
+        `Stockfish's best: ${esc(san(it.fen, it.best))} (${fmt(it.bestV)}). ${ok ? '' : found ? 'Next time, compare your candidates more carefully before choosing.' : 'Look wider: checks, captures and threats first, then quiet moves.'}`)
+        + `<ul class="cand-list">${it.cands.map((m) => `<li${m === it.chosen ? ' class="chosen"' : ''}><strong>${esc(m.san)}</strong> ${fmt(it.scores[ucis(m)])}</li>`).join('')}</ul>` + nextBtn();
+    }
+    panel(body);
+  }
+
+  async function candDone() {
+    const it = s.item;
+    it.stage = 'checking';
+    candPanel();
+    const my = token;
+    const best = await analyse(it.fen, { depth: 12, movetime: 1200 });
+    const scored = await scoreMoves(it.fen, it.cands, 11);
+    if (my !== token || !s) return;
+    it.best = best.best;
+    it.bestV = sc(best);
+    it.scores = Object.fromEntries(scored.map((x) => [ucis(x.m), Math.min(x.v, it.bestV)]));
+    if (it.cands.length === 1) return candChoose(0);
+    it.stage = 'choose';
+    candPanel();
+  }
+
+  function candChoose(i) {
+    const it = s.item;
+    it.chosen = it.cands[i];
+    it.stage = 'done';
+    const tol = [0, 80, 50, 30][level('wcand')];
+    const ok = it.scores[ucis(it.chosen)] >= it.bestV - tol;
+    s.tried++;
+    if (ok) s.right++;
+    score('wcand', ok);
+    candDraw();
+    candPanel();
+  }
+
   // ------------------------------------------------------------ clicks
 
   app.addEventListener('click', (e) => {
@@ -1339,6 +1658,9 @@ export function createThink(ctx) {
     }
     if (act === 'blind-hide' && s.kind === 'blind' && s.item.phase === 'look') return hideBlind();
     if (act === 'blind-ans' && s.kind === 'blind' && s.item.phase === 'ask') return blindAnswer(el.dataset.v);
+    if (act === 'choice' && ['wopen', 'wtrade', 'wattack'].includes(s.kind)) return answerChoice(Number(el.dataset.i));
+    if (act === 'cand-done' && s.kind === 'wcand' && s.item.stage === 'pick') return candDone();
+    if (act === 'cand-pick' && s.kind === 'wcand' && s.item.stage === 'choose') return candChoose(Number(el.dataset.i));
     if (act === 'scan-check' && s.kind === 'scan' && !s.item.checked) return checkScan();
     if (act === 'theirplan' && s.kind === 'theirplan' && !s.answered) {
       const i = Number(el.dataset.i);

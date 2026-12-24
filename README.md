@@ -108,6 +108,11 @@ you miss come back sooner.
   every capture and check before moving (against the clock, then both sides);
   a knight's shortest route around pawn-guarded squares; guess the opponent's
   plan in a master game, then watch it play on.
+- **What works for you** (Drills, and Extra for you today): your strengths from
+  your games, puzzles and thinking games, then four choices like the ones in a
+  game, all judged by Stockfish: Play your best opening on (from your
+  repertoire's last move), Trade or keep?, Attack or make safe? and Candidate
+  moves (pick up to three, then choose one).
 - **Monthly report card** (Your progress): the month's days trained, puzzles,
   first-try rate, puzzle rating and chess.com rating change, opening moves,
   drills, longest streak, best week, strongest and weakest areas, personal

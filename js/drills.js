@@ -186,11 +186,12 @@ export function createDrills(ctx) {
         <h1>Train the habits puzzles don't</h1>
         <p class="sub">Every drill and thinking game. My Coach picks the ones for you each day; these are here whenever you want more.</p>
       </div></div>
+      <a class="theme-card works-card" href="#drill-strengths"><strong>💪 What works for you</strong><span>${esc(THINK.strengths.text)}</span></a>
       ${[
         ['Openings', 'Play your repertoire into a real game.', [['spar', DRILLS.spar]]],
         ['Tactics', 'See pins, forks and loose pieces at a glance.', [['lines', DRILLS.lines], ['forks', DRILLS.forks], ...['scan', 'threat', 'defend', 'count', 'knight'].map((k) => [k, THINK[k]])]],
         ['Endgames', 'Finish off the games you should win.', [['convert', DRILLS.convert], ['endgames', DRILLS.endgames], ['race', THINK.race]]],
-        ['Thinking', 'Train how you look at a position: who is better, which plan, what comes next.', Object.entries(THINK).filter(([k, x]) => !x.hidden && !['scan', 'threat', 'defend', 'count', 'knight', 'race'].includes(k))],
+        ['Thinking', 'Train how you look at a position: who is better, which plan, what comes next.', Object.entries(THINK).filter(([k, x]) => !x.hidden && !x.page && !['scan', 'threat', 'defend', 'count', 'knight', 'race'].includes(k))],
       ].map(([title, sub, list]) => `
       <h2 class="section-title tk-title">${title}</h2>
       <p class="hint">${sub}</p>
