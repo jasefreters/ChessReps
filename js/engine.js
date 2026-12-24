@@ -58,7 +58,7 @@ function onLine(e) {
 
 /**
  * Search a position. Scores are from the side to move's point of view.
- * options: { depth, movetime (ms), searchmoves: ['e2e4'], skill (0–20), onInfo(info) }
+ * options: { depth, movetime (ms), searchmoves: ['e2e4'], skill (0–20), elo (1320–3190), onInfo(info) }
  * Resolves to { best, cp, mate, pv, depth }.
  */
 export function analyse(fen, options = {}) {
@@ -68,6 +68,9 @@ export function analyse(fen, options = {}) {
       current = { resolve, onInfo: options.onInfo, last: null };
       // Skill Level 0–20 (20 = full strength). Set on every search so one weaker game doesn't weaken the rest.
       worker.postMessage(`setoption name Skill Level value ${Number.isInteger(options.skill) ? options.skill : 20}`);
+      // A playing strength by rating (Stockfish's own scale, lowest 1320); off unless asked for.
+      worker.postMessage(`setoption name UCI_LimitStrength value ${options.elo ? 'true' : 'false'}`);
+      if (options.elo) worker.postMessage(`setoption name UCI_Elo value ${Math.max(1320, Math.min(3190, Math.round(options.elo)))}`);
       worker.postMessage(`position fen ${fen}`);
       const parts = ['go'];
       if (options.depth) parts.push(`depth ${options.depth}`);

@@ -4,7 +4,7 @@
 // Your saved work lives in the browser's storage, not here; this only keeps copies of the site's files.
 
 const CACHE = 'book-moves-files-v1';
-const CORE = ['./', 'index.html', 'css/style.css', 'manifest.webmanifest', 'icons/icon-192.png', 'data/puzzles.json', 'data/think.json', 'data/openings.json'];
+const CORE = ['./', 'index.html', 'css/style.css', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/coach.svg', 'data/puzzles.json', 'data/think.json', 'data/openings.json'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE)).catch(() => {}).then(() => self.skipWaiting()));

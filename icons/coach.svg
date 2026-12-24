@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="">
+  <!-- Book Moves coach face: an original emoji-style drawing. -->
+  <circle cx="32" cy="36" r="24" fill="#f6c453"/>
+  <path d="M8 31c0-14 11-23 24-23s24 9 24 23z" fill="#2f5d8a"/>
+  <path d="M6 31h52c2 0 3 1.5 3 3.5S59 38 57 38H7c-2 0-3-1.5-3-3.5S4 31 6 31z" fill="#23476b"/>
+  <path d="M27 27c-.4-4.6 1.2-8.6 5.4-10.6l1.5-2.6 1.6 2.4c2.6 1.1 4.2 3.4 4.4 6.2l-3.2.6-1-1.2c-1 .6-2.2 1-3.4 1l1.4 4.2z" fill="#fff"/>
+  <circle cx="23.5" cy="44" r="3.2" fill="#3a2a1a"/>
+  <circle cx="40.5" cy="44" r="3.2" fill="#3a2a1a"/>
+  <circle cx="24.6" cy="42.9" r="1" fill="#fff"/>
+  <circle cx="41.6" cy="42.9" r="1" fill="#fff"/>
+  <path d="M23 51c5 5 13 5 18 0" fill="none" stroke="#3a2a1a" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="16.5" cy="49" r="3" fill="#f08a6b" opacity=".55"/>
+  <circle cx="47.5" cy="49" r="3" fill="#f08a6b" opacity=".55"/>
+</svg>

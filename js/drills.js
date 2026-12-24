@@ -184,16 +184,19 @@ export function createDrills(ctx) {
       <div class="today"><div class="today-text">
         <p class="eyebrow">Drills</p>
         <h1>Train the habits puzzles don't</h1>
-        <p class="sub">Spot pins and forks at a glance, finish off winning positions, and play your openings into a real game.</p>
+        <p class="sub">Every drill and thinking game. My Coach picks the ones for you each day; these are here whenever you want more.</p>
       </div></div>
-      <ul class="theme-grid drill-grid">${Object.entries(DRILLS).map(([id, x]) => `
+      ${[
+        ['Openings', 'Play your repertoire into a real game.', [['spar', DRILLS.spar]]],
+        ['Tactics', 'See pins, forks and loose pieces at a glance.', [['lines', DRILLS.lines], ['forks', DRILLS.forks], ...['scan', 'threat', 'defend', 'count', 'knight'].map((k) => [k, THINK[k]])]],
+        ['Endgames', 'Finish off the games you should win.', [['convert', DRILLS.convert], ['endgames', DRILLS.endgames], ['race', THINK.race]]],
+        ['Thinking', 'Train how you look at a position: who is better, which plan, what comes next.', Object.entries(THINK).filter(([k, x]) => !x.hidden && !['scan', 'threat', 'defend', 'count', 'knight', 'race'].includes(k))],
+      ].map(([title, sub, list]) => `
+      <h2 class="section-title tk-title">${title}</h2>
+      <p class="hint">${sub}</p>
+      <ul class="theme-grid drill-grid">${list.filter(([, x]) => x).map(([id, x]) => `
         <li><a class="theme-card" href="#drill-${id}"><strong>${esc(x.name)}</strong><span>${esc(x.text)}</span><span class="hint">${esc(best[id])}</span></a></li>`).join('')}
-      </ul>
-      <h2 class="section-title tk-title">Thinking games</h2>
-      <p class="hint">Train how you look at a position: threats, who's better, which plan.</p>
-      <ul class="theme-grid drill-grid">${Object.entries(THINK).filter(([, x]) => !x.hidden).map(([id, x]) => `
-        <li><a class="theme-card" href="#drill-${id}"><strong>${esc(x.name)}</strong><span>${esc(x.text)}</span><span class="hint">${esc(best[id])}</span></a></li>`).join('')}
-      </ul>
+      </ul>`).join('')}
       <p class="hint">Positions from the Lichess puzzle database (public domain) and, for Win it from here, from your own games once My Coach has scanned them.</p>
     </section>`;
   }
@@ -539,18 +542,40 @@ export function createDrills(ctx) {
 
   // ------------------------------------------------------------ Opening sparring
 
-  const LEVEL = { easy: { skill: 2, name: 'Easy' }, medium: { skill: 7, name: 'Medium' }, hard: { skill: 20, name: 'Full strength' } };
+  // Six playing strengths. 1500 and up use Stockfish's own rating setting. Below its lowest (1320) it thinks
+  // less and sometimes plays a careless move, so those ratings are estimates and shown as "about".
+  const LEVEL = {
+    600: { name: 'About 600', skill: 0, depth: 1, careless: 0.3 },
+    900: { name: 'About 900', skill: 0, depth: 2, careless: 0.12 },
+    1200: { name: 'About 1200', skill: 1, depth: 4, careless: 0.04 },
+    1500: { name: '1500', elo: 1500 },
+    1800: { name: '1800', elo: 1800 },
+    2200: { name: '2200', elo: 2200 },
+  };
+  const OLD_LEVEL = { easy: 900, medium: 1200, hard: 2200 };
+  /** The saved level, or the one nearest your rating (from My Coach), or 1200. */
+  function sparLevel() {
+    const saved = (drills().spar || {}).level;
+    if (LEVEL[saved]) return Number(saved);
+    if (OLD_LEVEL[saved]) return OLD_LEVEL[saved];
+    const c = getData().coach || {};
+    const r = (c.mode === 'manual' && c.manual ? c.manual.ratings : c.report && c.report.ratings) || {};
+    const mine = r.Rapid || r.Blitz || r.Daily || r.Bullet;
+    if (!mine) return 1200;
+    return Number(Object.keys(LEVEL).sort((a, b) => Math.abs(a - mine) - Math.abs(b - mine))[0]);
+  }
 
   function renderSparList() {
     const reps = getData().repertoires;
-    const lvl = (drills().spar || {}).level || 'medium';
+    const lvl = sparLevel();
     app.innerHTML = `
     <section class="home">
       <a class="back" href="#drills">← Drills</a>
       <div class="section-head"><h2 class="section-title">Opening sparring</h2>
         <p class="hint">${esc(DRILLS.spar.text)} If you play a move that isn't in your repertoire, you'll be shown the move you prepared.</p></div>
       <div class="row"><label for="spar-level">Stockfish after the book</label>
-        <select id="spar-level">${Object.entries(LEVEL).map(([k, v]) => `<option value="${k}" ${k === lvl ? 'selected' : ''}>${v.name}</option>`).join('')}</select></div>
+        <select id="spar-level">${Object.entries(LEVEL).map(([k, v]) => `<option value="${k}" ${Number(k) === lvl ? 'selected' : ''}>${v.name}</option>`).join('')}</select></div>
+      <p class="hint">The ratings are close to chess.com ratings. Below 1500 they're estimates.</p>
       ${reps.length ? `<ul class="reps">${reps.map((r) => `
         <li class="rep"><div class="rep-main"><h3>${esc(r.name)}</h3><p class="meta"><span>${r.color === 'w' ? 'White' : 'Black'}</span><span>${plural(R.stats(r).positions, 'move')}</span></p></div>
           <div class="rep-actions"><a class="btn primary" href="#drill-spar-${esc(r.id)}">Spar</a></div></li>`).join('')}</ul>`
@@ -562,7 +587,7 @@ export function createDrills(ctx) {
     const rep = getData().repertoires.find((r) => r.id === id);
     if (!rep) return go('drill-spar');
     workspace();
-    const level = (drills().spar || {}).level || 'medium';
+    const level = sparLevel();
     board = new Board(document.getElementById('board'), {
       canMove: (c) => Boolean(s && s.awaiting && c === s.me),
       onMove: sparMove,
@@ -607,8 +632,12 @@ export function createDrills(ctx) {
       const pick = weighted.find((o) => (r -= o.w) < 0) || weighted[0];
       s.timer = setTimeout(() => { if (s && s.token === token) applySpar(pick.san, true); }, 350);
     } else {
-      analyse(c.fen(), { movetime: 350, skill: LEVEL[s.level].skill }).then((r) => {
+      const L = LEVEL[s.level];
+      Promise.all([analyse(c.fen(), L.elo ? { movetime: 500, elo: L.elo } : { depth: L.depth, skill: L.skill }), new Promise((ok) => setTimeout(ok, 450))]).then(([r]) => {
         if (!s || s.token !== token) return;
+        // The lower levels sometimes play a careless move, as players at that rating do.
+        const moves = c.moves({ verbose: true });
+        if (L.careless && Math.random() < L.careless && moves.length > 1) { const m = moves[Math.floor(Math.random() * moves.length)]; return applySpar({ from: m.from, to: m.to, promotion: m.promotion }, false); }
         applySpar(uci(r.best), false);
       }).catch(() => { s.note = "The engine couldn't start on this device."; renderSpar(); });
     }
@@ -741,7 +770,7 @@ export function createDrills(ctx) {
   });
 
   app.addEventListener('change', (e) => {
-    if (e.target.id === 'spar-level') { record('spar').level = e.target.value; persist(); }
+    if (e.target.id === 'spar-level') { record('spar').level = Number(e.target.value); persist(); }
   });
 
   return { render, cleanup };

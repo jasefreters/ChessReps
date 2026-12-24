@@ -265,11 +265,13 @@ export function progressHtml(data, esc) {
         <div class="wk-head"><h3 class="label">Your week</h3><div class="row"><a class="btn small ghost" href="#league">Mates league</a><button class="btn small" type="button" data-act="share-week">Share my week</button></div></div>
         ${weekReport(data).html}
       </div>
-      <div class="card pg-card pg-wide">
-        <p class="pg-streak"><strong>${st.current ? `🔥 ${st.current}-day streak` : 'No streak yet: train today to start one'}</strong>
-          <span class="hint">${st.days} day${st.days === 1 ? '' : 's'} trained · best streak ${st.best}</span></p>
-        <h3 class="label">Last 12 weeks</h3>
-        ${calendarHtml(hist)}
+      <div class="card pg-card pg-wide streak-card">
+        <div class="streak-text">
+          <p class="pg-streak"><strong>${st.current ? `🔥 ${st.current}-day streak` : 'No streak yet: train today to start one'}</strong></p>
+          <p class="hint">${st.days} day${st.days === 1 ? '' : 's'} trained · best streak ${st.best}</p>
+          <p class="hint">Last 12 weeks. Tap a day to see what you did.</p>
+        </div>
+        <div class="streak-cal">${calendarHtml(hist)}</div>
       </div>
       <div class="card pg-card">
         <h3 class="label">Puzzle rating you're working at</h3>

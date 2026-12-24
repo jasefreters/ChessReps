@@ -132,12 +132,28 @@ you miss come back sooner.
   WhatsApp, email, Drive) with the backup attached, as a .txt file because
   phones won't share .json; computers without a share menu download it.
   Restore backup reads either.
-- **Drills** (Tactics page): Line spotter (tap every pinned piece against a
+- **Drills** (its own tab, between Tactical Weaknesses and My Coach), grouped
+  as Openings, Tactics, Endgames and Thinking. Line spotter (tap every pinned piece against a
   shrinking clock), Fork finder (tap every square with a safe fork), Win it
   from here (convert a winning position against Stockfish, from your own
   games once My Coach has scanned them, otherwise from the end of Lichess
   puzzles) and Opening sparring (play your repertoire, then play on against
-  Stockfish at easy, medium or full strength).
+  Stockfish at one of six ratings: about 600, 900 and 1200, which think less
+  and sometimes play a careless move, then 1500, 1800 and 2200 from
+  Stockfish's own rating setting. It starts at the one nearest your rating;
+  older saved Easy, Medium and Full strength choices map to 900, 1200 and 2200).
+- **My Coach page**: About this plan at the top, then Today's plan (only the
+  day's tasks), then Extra for you today (optional, picked from your stats:
+  thinking games not in today's plan, your weakest puzzles, the warm-up or
+  5-minute session, the daily challenge, Analyse my last game and Where you
+  left your openings). Untailored drills are on the Drills tab.
+- **Why this move?** (training): each move gets a reason. Your own note
+  first, then a written note for the big ideas in the library openings, then a
+  reason worked out from the position (`js/why.js`: develops, takes, attacks,
+  pins, attacks the defender, opens a line, clears the way to castle). Tap any
+  move in This line to see its reason; on phones, Why? in the bottom bar jumps
+  to it. **Add my own note** saves to the repertoire as
+  `notes: { "<position key>|<move>": text }`, so it goes with backups.
 - **Practise by theme**: on the Tactics page, one set per weakness (pins and
   discoveries, forks and so on), with the theme shown up front. The levels
   keep themes hidden. My Coach's plan links to these at your level.
@@ -185,6 +201,8 @@ and pick the branch and the `/ (root)` folder. The site appears at
 | `js/library.js`, `data/openings.json` | Named-opening search over the Lichess openings data |
 | `js/tactics.js`, `data/puzzles.json` | Puzzle sets, puzzle player and the puzzle setup board |
 | `js/drills.js` | Drills: Line spotter, Fork finder, Win it from here and Opening sparring |
+| `js/why.js` | Why this move: written opening notes and reasons worked out from the position |
+| `icons/coach.svg` | The coach face beside My Coach (an original drawing) |
 | `js/coach.js` | My Coach: chess.com/PGN loading, analysis, mistakes scan and weekly plan |
 | `js/samples.js` | Example repertoires loaded on first visit |
 | `js/pieces.js` | Piece images |

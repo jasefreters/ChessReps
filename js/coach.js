@@ -10,9 +10,9 @@ import { buildPreset, mergeInto } from './presets.js';
 import { analyse, stop as stopEngine } from './engine.js';
 import { activityOn, logActivity } from './activity.js';
 import { dueIds, enrolMistakes } from './review.js';
-import { progressHtml } from './progress.js';
+import { progressHtml, weakest } from './progress.js';
 import { dayKey } from './srs.js';
-import { dailyDone } from './think.js';
+import { dailyDone, THINK } from './think.js';
 
 const API = 'https://api.chess.com/pub/player/';
 const DRAWS = new Set(['agreed', 'repetition', 'stalemate', 'insufficient', '50move', 'timevsinsufficient']);
@@ -503,10 +503,7 @@ export function createCoach(ctx) {
     const mins = real.reduce((m, t) => m + (t.mins || 0), 0);
     const startBtn = next < 0
       ? `<p class="today-done">${real.length ? 'Done for today ✓ See you tomorrow.' : 'Rest day. See you tomorrow.'}</p>`
-      : `<a class="btn primary start-btn" href="${esc(tasks[next].href || '#coach')}" ${ext(tasks[next].href)}>${started ? `Next: ${esc(tasks[next].text)} →` : "Start today's training →"}</a>
-        <a class="btn ghost quick-btn" href="#quick">Only got 5 minutes?</a>
-        <a class="btn ghost quick-btn" href="#warmup">Warm up before a game (3 min)</a>
-        <a class="btn ghost quick-btn" href="#daily">Daily challenge${dailyDone(getData()) ? ' ✓' : ''}</a>`;
+      : `<a class="btn primary start-btn" href="${esc(tasks[next].href || '#coach')}" ${ext(tasks[next].href)}>${started ? `Next: ${esc(tasks[next].text)} →` : "Start today's training →"}</a>`;
 
     const opLine = ops.length ? `<div class="op-lines">${ops.map((o) => {
       const r = repForOpening(o);
@@ -520,7 +517,7 @@ export function createCoach(ctx) {
     return `
       <section class="today-card" id="coach-plan" aria-labelledby="today-title">
         <div class="today-top">
-          <h2 class="section-title" id="today-title">Today <span class="hint">· ${DAY_NAMES[today]}</span></h2>
+          <h2 class="section-title" id="today-title">Today's plan <span class="hint">· ${DAY_NAMES[today]}</span></h2>
           ${streak > 1 ? `<span class="streak">🔥 ${plural(streak, 'day')} in a row</span>` : ''}
         </div>
         ${plan.focus ? `<p class="today-focus"><strong>Focus in every game:</strong> ${esc(plan.focus)}.</p>` : ''}
@@ -537,6 +534,61 @@ export function createCoach(ctx) {
             <ul class="tasks">${plan[i].map((_, j) => row(i, j, true)).join('')}</ul>
           </li>`).join('')}</ol>
         <p class="hint">Missed a day? Just carry on from today. A new week starts on Monday.</p>
+      </details>`;
+  }
+
+  // ------------------------------------------------------------ extra for you today, and about this plan
+
+  const WHY = {
+    scan: 'You move fast or leave pieces loose: see every capture and check first',
+    threat: "Leaving pieces loose: spot what your opponent wants",
+    defend: 'Your games show attacks you let through',
+    judge: 'Slow down: tell a good move from a blunder',
+    plan: 'Find a stronger plan when nothing is happening',
+    winning: 'Practise judging who is better',
+    blind: 'See the board in your head',
+  };
+
+  /** Optional extras picked from your plan's inputs: never untailored drills (those live on the Drills tab). */
+  function extrasHtml(plan, inp) {
+    const { today } = dayState(plan, inp.manual);
+    const tasks = plan[today];
+    const inToday = (href) => tasks.some((t) => String(t.href || '') === href);
+    const items = [];
+    const games = [...new Set([...(inp.thinking || []), 'scan', 'threat'])].filter((k) => THINK[k] && WHY[k] && !inToday(`#drill-${k}`));
+    for (const k of games.slice(0, 2)) items.push({ href: `#drill-${k}`, text: THINK[k].name, why: WHY[k] });
+    const w = weakest(getData());
+    if (w && THEMES[w] && !tasks.some((t) => String(t.href || '').includes(w))) items.push({ href: `#puzzles-theme-${w}`, text: `Puzzles: ${THEMES[w].name}`, why: 'Your weakest spot so far' });
+    const plays = tasks.some((t) => String(t.href || '').includes('chess.com/play'));
+    items.push(plays ? { href: '#warmup', text: 'Warm up before your game', why: '3 minutes: easy puzzles and your main line' } : { href: '#quick', text: 'Only got 5 minutes?', why: 'Due openings, your weakest puzzles and a thinking game' });
+    items.push({ href: '#daily', text: `Daily challenge${dailyDone(getData()) ? ' ✓' : ''}`, why: 'One puzzle, the same for everyone. Share it with your mates' });
+    return `
+      <section class="card extras" aria-labelledby="extras-title">
+        <h2 class="section-title" id="extras-title">Extra for you today <span class="hint">· optional</span></h2>
+        <p class="hint">Picked from your stats. Do any of these once today's plan is done, or skip them.</p>
+        <ul class="extras-list">${items.map((x) => `<li><a class="extra" href="${esc(x.href)}"><strong>${esc(x.text)}</strong><span>${esc(x.why)}</span></a></li>`).join('')}</ul>
+      </section>
+      ${lastGameHtml()}
+      ${leaksHtml()}`;
+  }
+
+  function aboutHtml(inp, manual, extra = '') {
+    const c = coach();
+    const ops = (inp.openings || []).map((o) => `${o.family} (${o.color === 'w' ? 'White' : 'Black'})`);
+    const games = (inp.thinking || []).filter((k) => THINK[k]).map((k) => THINK[k].name);
+    return `
+      <details class="about-plan">
+        <summary>About this plan</summary>
+        <p>${manual ? 'Built from the stats you entered.' : `Built from your chess.com games.`} It changes each week as your stats change.</p>
+        <ul class="about-list">
+          <li><strong>Working on:</strong> ${esc(inp.themes.map((t) => THEMES[t].name).join(', '))}</li>
+          ${ops.length ? `<li><strong>Openings:</strong> ${esc(ops.join(', '))}</li>` : ''}
+          ${games.length ? `<li><strong>Thinking games:</strong> ${esc(games.join(', '))}</li>` : ''}
+          ${inp.focus ? `<li><strong>Focus in every game:</strong> ${esc(inp.focus)}</li>` : ''}
+        </ul>
+        <p class="hint">Today's plan is the part to do each day. Extra for you today is optional. Everything else is on the <a href="#drills">Drills</a> tab.</p>
+        ${manual && c.manual && c.manual.note ? `<p class="hint">${esc(c.manual.note)}</p>` : ''}
+        ${extra}
       </details>`;
   }
 
@@ -1240,23 +1292,16 @@ Keep it in plain words and only use figures from my games.`;
         <h1 class="panel-title">${esc(c.username || 'My plan')}</h1>
         <p class="meta"><span>Level ${LEVELS.indexOf(inp.lvl) + 1} · ${inp.lvl.name}</span><button class="linklike" type="button" data-coach="manual-form" data-edit="1">Edit plan</button></p>
       </div></div>
-      ${planHtml(plan, true)}
-      ${goalHtml()}
-      ${lastGameHtml()}
-      ${leaksHtml()}
-      ${progressHtml(getData(), esc)}
-      ${backupCard()}
-      <details class="about-plan">
-        <summary>About this plan</summary>
-        <p>Working on: ${esc(inp.themes.map((t) => THEMES[t].name).join(', '))}.</p>
-        ${m.note ? `<p class="hint">${esc(m.note)}</p>` : ''}
-        <div class="row">
+      ${aboutHtml(inp, true, `<div class="row">
           <button class="btn small" type="button" data-coach="manual-form" data-edit="1">Edit plan</button>
           ${c.report ? '<button class="btn small ghost" type="button" data-coach="use-report">Switch to my chess.com plan</button>' : '<button class="btn small ghost" type="button" data-coach="change">Use a chess.com username instead</button>'}
-        </div>
-      </details>
-      <div class="section-head"><h2 class="section-title">Drills</h2></div>
-      <div class="row"><a class="btn" href="#drill-lines">Line spotter</a><a class="btn" href="#drill-forks">Fork finder</a><a class="btn" href="#drill-convert">Win it from here</a><a class="btn" href="#drill-endgames">Endgame basics</a><a class="btn" href="#drill-spar">Opening sparring</a></div>
+        </div>`)}
+      ${planHtml(plan, true)}
+      ${extrasHtml(plan, inp)}
+      ${goalHtml()}
+      ${progressHtml(getData(), esc)}
+      ${backupCard()}
+      <p class="more-drills"><a class="btn" href="#drills">More drills and thinking games →</a></p>
       ${claudeHtml(c.username)}
       <p class="hint">Saved in this browser only.</p>
     </section>`;
@@ -1313,7 +1358,8 @@ Keep it in plain words and only use figures from my games.`;
     if (games) findLeaks(games);
     const rep = c.report;
     const a = rep.analysis;
-    const plan = buildPlan(reportInputs(rep));
+    const inp = reportInputs(rep);
+    const plan = buildPlan(inp);
     const deltas = (k) => (rep.prevRatings && rep.prevRatings[k] && rep.ratings[k] !== rep.prevRatings[k] ? ` <span class="delta ${rep.ratings[k] > rep.prevRatings[k] ? 'up' : 'down'}">${rep.ratings[k] > rep.prevRatings[k] ? '+' : ''}${rep.ratings[k] - rep.prevRatings[k]}</span>` : '');
     const weak = weakOpenings(rep);
     const h = a.habits;
@@ -1381,12 +1427,13 @@ Keep it in plain words and only use figures from my games.`;
           <p class="meta"><span>Based on ${esc(a.window || 'your recent games')} (${plural(a.games, 'game')})</span><span>${new Date(a.from).toLocaleDateString()} – ${new Date(a.to).toLocaleDateString()}</span><span>Updated ${new Date(rep.at).toLocaleDateString()}</span></p>
         </div>
       </div>
+      ${aboutHtml(inp, false)}
       ${planHtml(plan, false)}
+      ${extrasHtml(plan, inp)}
       ${goalHtml()}
-      ${lastGameHtml()}
-      ${leaksHtml()}
       ${progressHtml(getData(), esc)}
       ${backupCard()}
+      <p class="more-drills"><a class="btn" href="#drills">More drills and thinking games →</a></p>
       <div class="section-head"><h2 class="section-title">Your games</h2></div>
       <div class="row">
         <button class="btn" type="button" data-coach="refresh" ${rep.source === 'pgn' ? 'disabled' : ''}>Refresh with new games</button>

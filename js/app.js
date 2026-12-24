@@ -1,5 +1,6 @@
 import { Chess } from './chesslib.js';
 import { Board } from './board.js';
+import { whyText } from './why.js';
 import * as R from './repertoire.js';
 import { importPgn, exportPgn } from './pgn.js';
 import { schedule, introduce, dayKey, startOfDay, DAY, MINUTE } from './srs.js';
@@ -266,9 +267,10 @@ function route() {
   const h = location.hash.replace(/^#/, '');
   document.querySelectorAll('.topbar nav a').forEach((a) => {
     const target = a.getAttribute('href').slice(1);
-    const onTactics = h === 'tactics' || h === 'daily' || h.startsWith('puzzle') || h.startsWith('drill');
-    const onCoach = h.startsWith('coach') || h === 'progress' || h === 'league';
-    a.classList.toggle('active', target === 'tactics' ? onTactics : target === 'coach' ? onCoach : !onTactics && !onCoach);
+    const onTactics = h === 'tactics' || h === 'daily' || h.startsWith('puzzle');
+    const onDrills = h.startsWith('drill');
+    const onCoach = h.startsWith('coach') || h === 'progress' || h === 'league' || h === 'quick' || h === 'warmup';
+    a.classList.toggle('active', target === 'tactics' ? onTactics : target === 'drills' ? onDrills : target === 'coach' ? onCoach : !onTactics && !onDrills && !onCoach);
   });
   if (h === 'quick') return startQuick();
   if (h === 'daily') { thinkView.render('daily'); window.scrollTo(0, 0); return; }
@@ -925,6 +927,7 @@ function step() {
   if (s.intro) {
     board.setArrows(moves.map(([, e]) => arrowOf(e, 'learn')));
     const names = moves.map(([san]) => R.formatMove(s.line.length, san)).join(' or ');
+    if (!s.editingNote) s.why = { ply: s.line.length, san: moves[0][0], key: s.key };
     setStatus('New move', `Your repertoire plays ${names} here. Play it on the board.`, 'new');
   } else {
     setStatus('Your move', `What do you play here as ${colorName(rep.color)}?`, 'ask');
@@ -991,6 +994,7 @@ function trainMove(m) {
   persist();
 
   s.awaiting = false;
+  if (!s.editingNote) s.why = { ply: s.line.length, san: mv.san, key };
   s.line.push(mv.san);
   s.lastMove = [mv.from, mv.to];
   s.key = edge.to;
@@ -1059,6 +1063,15 @@ function renderTrainPanel() {
   const s = session;
   const panel = document.getElementById('train-panel');
   if (!s || !panel) return;
+  // Keep a note being typed (and the cursor in it) when the panel redraws after a move.
+  const draftEl = document.getElementById('note-text');
+  const draft = draftEl ? { value: draftEl.value, focus: document.activeElement === draftEl, pos: draftEl.selectionStart } : null;
+  requestAnimationFrame(() => {
+    const t = document.getElementById('note-text');
+    if (!t || !draft) return;
+    t.value = draft.value;
+    if (draft.focus) { t.focus(); t.setSelectionRange(draft.pos, draft.pos); }
+  });
   const st = s.stats;
   const acc = st.reviewed ? `${Math.round((st.correct / st.reviewed) * 100)}%` : '–';
   const statsHtml = `
@@ -1135,19 +1148,81 @@ function renderTrainPanel() {
       <div class="row dock-actions">
         <button class="btn" type="button" data-act="hint" ${canHelp && !s.hinted ? '' : 'disabled'}>Hint</button>
         <button class="btn" type="button" data-act="reveal" ${canHelp ? '' : 'disabled'}>Show move</button>
+        ${s.why ? '<button class="btn why-btn" type="button" data-act="why-show">Why?</button>' : ''}
         <button class="btn ghost" type="button" data-act="end">End</button>
       </div>
     </div>
+    ${whyHtml(s)}
     ${statsHtml}
     <div class="block">
       <h3 class="label">This line</h3>
-      ${lineHtml(s.line)}
+      ${trainLineHtml(s)}
+      ${s.line.length ? '<p class="hint">Tap a move to see why it makes sense.</p>' : ''}
+    </div>`;
+}
+
+/** The moves so far, each one tappable to show its reason. */
+function trainLineHtml(s) {
+  if (!s.line.length) return '<p class="empty">Starting position</p>';
+  return `<p class="line">${s.line.map((san, i) => `${i % 2 === 0 ? `<span class="num">${i / 2 + 1}.</span>` : ''}<button type="button" class="ply${s.why && s.why.ply === i ? ' current' : ''}" data-act="why-ply" data-idx="${i}">${esc(san)}</button>`).join(' ')}</p>`;
+}
+
+/** The position before ply i of the current line, and the move before it. */
+function linePosition(s, ply) {
+  const c = new Chess(R.keyToFen(s.rep.root));
+  let prev = null;
+  for (let i = 0; i < ply; i++) prev = c.move(s.line[i]);
+  return { fen: c.fen(), prev };
+}
+
+/** "Why this move?": your own note, a written note, then the reason worked out from the position. */
+function whyHtml(s) {
+  const w = s.why;
+  if (!w) return '';
+  // A new move being taught isn't on the line yet, so its position is the current one.
+  const { fen, prev } = w.ply < s.line.length ? linePosition(s, w.ply) : { fen: R.keyToFen(s.key), prev: null };
+  const mine = R.sideToMove(w.key) === s.rep.color;
+  const t = whyText(s.rep, w.key, w.san, { fen, prev, mine });
+  const move = R.formatMove(w.ply, w.san);
+  const editor = s.editingNote ? `
+      <form class="note-form" data-ply="${w.ply}">
+        <label class="visually-hidden" for="note-text">My note on ${esc(move)}</label>
+        <textarea id="note-text" name="note" rows="3" maxlength="500" placeholder="Why do you play this? In your own words.">${esc(t.own)}</textarea>
+        <div class="row"><button class="btn small primary" type="submit">Save note</button><button class="btn small ghost" type="button" data-act="note-cancel">Cancel</button>${t.own ? '<button class="btn small ghost" type="button" data-act="note-delete">Delete note</button>' : ''}</div>
+      </form>` : `<button class="linklike" type="button" data-act="note-edit">${t.own ? 'Edit my note' : 'Add my own note'}</button>`;
+  return `
+    <div class="block why-box">
+      <h3 class="why-title">Why ${esc(move)}?</h3>
+      ${t.own ? `<p class="why-own"><strong>My note:</strong> ${esc(t.own)}</p>` : ''}
+      ${t.note ? `<p class="why-note">${esc(t.note)}</p>` : ''}
+      ${t.auto ? `<p class="${t.note || t.own ? 'why-auto hint' : 'why-note'}">${t.note || t.own ? 'On the board: ' : ''}${esc(t.auto)}</p>` : ''}
+      ${editor}
     </div>`;
 }
 
 // ---------------------------------------------------------------- events
 
 const actions = {
+  'why-ply': (el) => {
+    const s = session;
+    if (!s) return;
+    const i = Number(el.dataset.idx);
+    const { fen } = linePosition(s, i);
+    s.why = { ply: i, san: s.line[i], key: R.posKey(fen) };
+    s.editingNote = false;
+    renderTrainPanel();
+  },
+  'why-show': () => { const w = document.querySelector('.why-box'); if (w) { w.scrollIntoView({ behavior: 'smooth', block: 'center' }); w.classList.add('flash'); setTimeout(() => w.classList.remove('flash'), 900); } },
+  'note-edit': () => { if (session) { session.editingNote = true; renderTrainPanel(); document.getElementById('note-text')?.focus(); } },
+  'note-cancel': () => { if (session) { session.editingNote = false; renderTrainPanel(); } },
+  'note-delete': () => {
+    const s = session;
+    if (!s || !s.why) return;
+    if (s.rep.notes) delete s.rep.notes[`${s.why.key}|${s.why.san}`];
+    s.editingNote = false;
+    persist();
+    renderTrainPanel();
+  },
   'train-all': () => go('train-all'),
   train: (el) => go(el.dataset.all ? 'train-all' : `train-${el.dataset.id}`),
   'ask-delete': (el) => { ui.pendingDelete = el.dataset.id; renderHome(); },
@@ -1402,6 +1477,9 @@ function importSummary(res) {
 }
 
 app.addEventListener('click', (e) => {
+  // A day on the streak calendar: say what was done (the hover title doesn't show on phones).
+  const day = e.target.closest('.cal-grid .cal-cell[title]');
+  if (day) { toast(day.title); return; }
   const el = e.target.closest('[data-act]');
   if (!el || el.disabled) return;
   const fn = actions[el.dataset.act];
@@ -1414,6 +1492,19 @@ document.getElementById('quick-bar')?.addEventListener('click', (e) => {
 });
 
 app.addEventListener('submit', (e) => {
+  if (e.target.classList.contains('note-form')) {
+    e.preventDefault();
+    const s = session;
+    if (!s || !s.why) return;
+    const text = String(new FormData(e.target).get('note') || '').trim().slice(0, 500);
+    s.rep.notes ||= {};
+    if (text) s.rep.notes[`${s.why.key}|${s.why.san}`] = text; else delete s.rep.notes[`${s.why.key}|${s.why.san}`];
+    s.editingNote = false;
+    persist();
+    toast(text ? 'Note saved. It shows each time this move comes up.' : 'Note removed.');
+    renderTrainPanel();
+    return;
+  }
   if (e.target.id === 'league-name' || e.target.id === 'league-add') {
     e.preventDefault();
     const L = (data.league ||= { name: '', friends: {} });

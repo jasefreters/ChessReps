@@ -148,3 +148,20 @@ test('Thinking games data: every position, move and game is legal', async () => 
     assert.ok(sc - second >= 150, `defence gap in ${fen}`);
   }
 });
+
+test('Move notes: every written note is a legal line, and reasons work for every library line', async () => {
+  const { Chess } = await import('../js/chesslib.js');
+  const { noteLines, explainMove } = await import('../js/why.js');
+  assert.ok(noteLines().length >= 60);
+  for (const line of noteLines()) {
+    const c = new Chess();
+    for (const m of line.split(' ')) assert.doesNotThrow(() => c.move(m), `note line ${line}`);
+  }
+  const c = new Chess();
+  let prev = null;
+  for (const san of 'e4 c6 d4 d5 exd5 cxd5 c4 Nc6 Nc3 Nf6 Bg5 dxc4 d5 Na5'.split(' ')) {
+    const text = explainMove(c.fen(), san, { prev });
+    assert.ok(text && text.length > 10 && text.endsWith('.'), `reason for ${san}`);
+    prev = c.move(san);
+  }
+});
