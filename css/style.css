@@ -1303,3 +1303,7 @@ dialog.summary .row { margin-top: 14px; }
 .lg-fetch .lg-form { margin-top: 8px; }
 .lg-changes { border-left: 3px solid var(--accent); padding: 4px 0 4px 10px; margin: 8px 0; }
 .lg-changes ul { margin: 4px 0 0; padding-left: 18px; }
+.lg-side { white-space: nowrap; }
+.lg-added { margin: 0; font-weight: 600; color: var(--good, #2e7d4f); }
+.lg-summary { display: grid; gap: 4px; padding: 10px 12px; border-radius: 10px; background: var(--soft, rgba(127,127,127,.08)); margin: 8px 0; }
+.lg-summary p { margin: 0; }

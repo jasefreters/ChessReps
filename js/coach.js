@@ -980,7 +980,7 @@ export function createCoach(ctx) {
     try {
       let fen = null;
       try { if (text.split(/\s+/).length >= 4 && !/\d\.\s*\S/.test(text)) fen = new Chess(text).fen(); } catch { fen = null; }
-      if (fen) return await analyseFen(fen);
+      if (fen) return await analyseFen(fen, side);
       const g = fromPaste(text, side);
       if (!g) throw new Error("That isn't a PGN or FEN that can be read. On chess.com, open the game, tap Share, then copy the PGN.");
       if (g.needSide) { setLG({ busy: false, msg: '', needSide: true, error: 'Which side were you? Choose White or Black, then press Analyse again.' }); return; }
@@ -992,7 +992,7 @@ export function createCoach(ctx) {
   }
 
   /** A FEN only: Stockfish's view of that one position. It ticks the task, but there are no moves to learn from. */
-  async function analyseFen(fen) {
+  async function analyseFen(fen, side = '') {
     setLG({ msg: 'Stockfish is checking the position…' });
     const r = await analyse(fen, { depth: 16, movetime: 2500 });
     const c = coach();
@@ -1004,7 +1004,38 @@ export function createCoach(ctx) {
     persist();
     let best = null;
     try { best = r.best ? new Chess(fen).move({ from: r.best.slice(0, 2), to: r.best.slice(2, 4), promotion: r.best[4] }).san : null; } catch { best = null; }
-    setLG({ busy: false, msg: '', needSide: false, result: { fen, v: val(r), mate: r.mate, best, turn: fen.split(' ')[1] } });
+    lastGame = { ...lastGame, busy: false, msg: '', needSide: false, result: { fen, v: val(r), mate: r.mate, best, turn: fen.split(' ')[1], me: side || fen.split(' ')[1] } };
+    refreshAfterAdd();
+  }
+
+  /** Redraw the page so today's plan shows the tick, keeping the card where it was on screen. */
+  function refreshAfterAdd() {
+    const el = document.getElementById('coach-lastgame');
+    const y = el ? el.getBoundingClientRect().top : null;
+    render();
+    const now = document.getElementById('coach-lastgame');
+    if (now && y !== null) window.scrollBy(0, now.getBoundingClientRect().top - y);
+    const t = todayProgress();
+    toast(t && t.total ? `Game added. Today's plan: ${t.done} of ${t.total} done.` : 'Game added.');
+  }
+
+  /** Material in plain words, from White's side: "Black is ahead by 10 points (a queen and a pawn)". */
+  function materialWords(fen) {
+    const V = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+    const NAME = { q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
+    const count = { w: {}, b: {} };
+    for (const row of new Chess(fen).board()) for (const x of row) if (x) count[x.color][x.type] = (count[x.color][x.type] || 0) + 1;
+    let d = 0;
+    const extra = [];
+    for (const t of ['q', 'r', 'b', 'n', 'p']) {
+      const k = (count.w[t] || 0) - (count.b[t] || 0);
+      d += k * V[t];
+      if (k) extra.push([k > 0 ? 'w' : 'b', Math.abs(k), t]);
+    }
+    if (!d) return 'Material is level.';
+    const lead = d > 0 ? 'w' : 'b';
+    const what = extra.filter((x) => x[0] === lead).map(([, n, t]) => `${n === 1 ? 'a' : n} ${NAME[t]}${n > 1 ? 's' : ''}`);
+    return `${lead === 'w' ? 'White' : 'Black'} is ahead by ${plural(Math.abs(d), 'point')} of material${what.length ? ` (${what.join(' and ')} more)` : ''}.`;
   }
 
   async function analyseGame(g, name) {
@@ -1044,7 +1075,8 @@ export function createCoach(ctx) {
     }
     logActivity(data, 'coach:lastgame', 'coach:game');
     persist();
-    setLG({ busy: false, msg: '', needSide: false, result: { g, opening, kinds: gs.kinds, items: top.map((p, i) => ({ ...p, id: ids[i] })), changes: planChanges(before, planInputs()) } });
+    lastGame = { ...lastGame, busy: false, msg: '', needSide: false, error: '', result: { g, opening, kinds: gs.kinds, items: top.map((p, i) => ({ ...p, id: ids[i] })), changes: planChanges(before, planInputs()) } };
+    refreshAfterAdd();
   }
 
   /** The week's inputs now, or null with no plan set up. */
@@ -1069,20 +1101,39 @@ export function createCoach(ctx) {
     return out;
   }
 
+  /** "Game added", and whether that ticked a task in today's plan. */
+  function addedLine() {
+    const inp = planInputs();
+    let ticks = false;
+    if (inp) { const plan = buildPlan(inp); ticks = plan[(new Date().getDay() + 6) % 7].some((t) => t.track && t.track.key === 'coach:game'); }
+    return `<p class="lg-added">✓ Game added${ticks ? ': "Play a game" in today\'s plan is ticked off' : ''}</p>`;
+  }
+
   function lastGameBody() {
     const s = lastGame || {};
     if (s.busy) return `<p class="lg-msg" role="status"><span class="spinner" aria-hidden="true"></span> ${esc(s.msg || '')}</p>`;
     const r = s.result;
     let out = s.error ? `<p class="form-msg error" role="alert">${esc(s.error)}</p>` : '';
     if (r && r.fen) {
-      const me = r.turn === 'w' ? 'White' : 'Black';
-      const score = r.mate != null ? (r.mate > 0 ? `${me} can force mate` : `${me} is getting mated`) : `${Math.abs(r.v) < 30 ? 'about level' : `${r.v > 0 ? me : me === 'White' ? 'Black' : 'White'} is better by ${(Math.abs(r.v) / 100).toFixed(1)}`}`;
-      out += `<p><strong>Game added ✓</strong> In this position (${me} to move), ${esc(score)}${r.best ? `; the best move is <strong>${esc(r.best)}</strong>` : ''}.</p>
-        <p class="hint">A FEN is one position, so the coach can't learn from the rest of the game. Paste the PGN next time and every move is checked.</p>`;
+      const turn = r.turn === 'w' ? 'White' : 'Black';
+      const you = r.me === 'w' ? 'White' : 'Black';
+      const forYou = r.turn === r.me ? r.v : -r.v; // Stockfish scores for the side to move
+      const mateForYou = r.mate == null ? null : (r.turn === r.me ? r.mate : -r.mate);
+      const verdict = mateForYou != null ? (mateForYou > 0 ? 'you can force checkmate' : 'your opponent can force checkmate')
+        : Math.abs(forYou) < 50 ? 'it is about level' : Math.abs(forYou) < 150 ? `you are ${forYou > 0 ? 'a little better' : 'a little worse'}`
+        : Math.abs(forYou) < 400 ? `you are ${forYou > 0 ? 'better' : 'worse'}` : `you are ${forYou > 0 ? 'winning' : 'losing'}`;
+      const sc = mateForYou != null ? `mate in ${Math.abs(mateForYou)}` : `${forYou > 0 ? '+' : forYou < 0 ? '−' : ''}${(Math.abs(forYou) / 100).toFixed(1)}`;
+      out += `<div class="lg-summary">
+        ${addedLine()}
+        <p><strong>Stockfish's view</strong> (you're ${you}, ${turn} to move): ${esc(verdict)} (${esc(sc)} for you).</p>
+        <p>${esc(materialWords(r.fen))}</p>
+        ${r.best ? `<p>Best move here: <strong>${esc(r.best)}</strong>.</p>` : ''}
+      </div>
+      <p class="hint">A FEN is one position, so the coach can't see your mistakes or tailor your plan from it. Next time paste the PGN (chess.com: Share, then PGN) and every move is checked.</p>`;
     } else if (r) {
       const res = { W: 'won', L: 'lost', D: 'drew' }[r.g.result] || 'played';
       const kinds = Object.entries(r.kinds || {}).sort((x, y) => y[1] - x[1]);
-      out += `<p><strong>Game added ✓</strong> You ${res} against ${esc(r.g.opponent)} as ${r.g.color === 'w' ? 'White' : 'Black'}${r.opening ? ` · ${esc(r.opening)}` : ''}${r.g.url ? ` · <a href="${esc(r.g.url)}" target="_blank" rel="noopener">see the game</a>` : ''}.</p>`;
+      out += `${addedLine()}<p>You ${res} against ${esc(r.g.opponent)} as ${r.g.color === 'w' ? 'White' : 'Black'}${r.opening ? ` · ${esc(r.opening)}` : ''}${r.g.url ? ` · <a href="${esc(r.g.url)}" target="_blank" rel="noopener">see the game</a>` : ''}.</p>`;
       if (kinds.length) out += `<p>Mistakes: ${esc(kinds.map(([k, n]) => `${k}${n > 1 ? ` (${n})` : ''}`).join(', '))}.</p>`;
       out += r.items.length
         ? `<ol class="lg-list">${r.items.map((p) => `<li><strong>${esc(p.title.replace(/^vs .*? · m/, 'M'))}</strong>: ${esc(p.pattern.replace(/^In the game y/, 'Y'))}.</li>`).join('')}</ol>
