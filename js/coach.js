@@ -203,7 +203,7 @@ export function createCoach(ctx) {
       const [base, inc] = String(tc).split('+').map(Number);
       if (!base) return String(tc);
       const m = base % 60 === 0 ? `${base / 60}` : `${(base / 60).toFixed(1)}`;
-      return inc ? `${m}|${inc}` : `${m} min`;
+      return inc ? `${m}+${inc}` : `${m} min`;
     };
     const controls = {};
     for (const g of mainGames) (controls[label(g.timeControl)] ||= []).push(g);
@@ -267,11 +267,14 @@ export function createCoach(ctx) {
   }
 
   /** A time control (8+ games) that scores clearly better than your average at your main one. */
+  /** Time controls are written 10+5 (saved setups and scans from before may say 10|5). */
+  const tcText = (t) => String(t).replace(/^\s*(\d+(?:\.\d+)?)\s*\|\s*(\d+)\s*$/, '$1+$2');
+
   function bestControl(a) {
     const h = a.habits;
     if (!h.controls) return null;
     const best = Object.entries(h.controls).filter(([, v]) => v.n >= 8).sort((x, y) => y[1].score - x[1].score)[0];
-    return best && best[1].score >= h.mainScore + 0.1 ? { name: best[0], ...best[1] } : null;
+    return best && best[1].score >= h.mainScore + 0.1 ? { name: tcText(best[0]), ...best[1] } : null;
   }
 
   function weakOpenings(report) {
@@ -388,7 +391,7 @@ export function createCoach(ctx) {
     const focus = m.habits.length ? HABITS[m.habits[0]].focus : THEMES[themes[0]].focus;
     return {
       lvl: LEVELS.find((l) => l.id === m.level) || LEVELS[1], openings: withRecentOpenings(m.openings), themes,
-      focus, convert: m.habits.includes('convert') || recentThrown() >= 2, playName: m.playName || 'rapid', mistakes: coach().mistakesSet, manual: true,
+      focus, convert: m.habits.includes('convert') || recentThrown() >= 2, playName: tcText(m.playName || 'rapid'), mistakes: coach().mistakesSet, manual: true,
       ...thinkingFor(withRecentKinds({}), [...themes, ...m.habits], 0),
     };
   }
@@ -1376,7 +1379,7 @@ Keep it in plain words and only use figures from my games.`;
       ['player', 'Your name', '', '', '', '', ''],
       ['note', 'Ratings: from your chess.com or Lichess profile. Put the number in the answer column.', '', '', '', '', ''],
       ...['Rapid', 'Blitz', 'Bullet', 'Daily', 'Puzzles'].map((k) => ['rating', k, '', '', '', '', '']),
-      ['time control', 'The one you play most (e.g. 10|5)', '', '', '', '', ''],
+      ['time control', 'The one you play most (e.g. 10+5)', '', '', '', '', ''],
       ['note', 'Openings: chess.com Stats, Openings (or Lichess Insights). One opening per row: its name, White or Black, and your wins, draws and losses. Example: Caro-Kann Defense | White | 3 | 0 | 5', '', '', '', '', ''],
       ...Array.from({ length: 8 }, () => ['opening', '', '', '', '', '', '']),
       ['note', 'Weaknesses: put yes in the answer column for up to 3 that fit you.', '', '', '', '', ''],
@@ -1509,7 +1512,7 @@ Keep it in plain words and only use figures from my games.`;
         </fieldset>
         <div class="field">
           <label for="m-play">Time control you play most</label>
-          <input id="m-play" name="play" maxlength="20" value="${esc(m.playName || 'rapid')}" placeholder="e.g. 10|5">
+          <input id="m-play" name="play" maxlength="20" value="${esc(tcText(m.playName || 'rapid'))}" placeholder="e.g. 10+5">
         </div>
         <div class="row"><button class="btn primary" type="submit">Make my plan</button></div>
         <p class="form-msg" id="manual-msg" role="status"></p>
@@ -1604,7 +1607,7 @@ Keep it in plain words and only use figures from my games.`;
     const findings = [];
     if (h.losses) {
       const tl = h.timeLosses / h.losses;
-      if (tl >= 0.15) findings.push({ tone: 'bad', title: `${pct(tl)} of your losses are on time`, text: 'Play with an increment (e.g. 10|5 or 15|10), and keep at least a third of your clock by move 20.' });
+      if (tl >= 0.15) findings.push({ tone: 'bad', title: `${pct(tl)} of your losses are on time`, text: 'Play with an increment (e.g. 10+5 or 15+10), and keep at least a third of your clock by move 20.' });
       if (h.timeTrouble && h.timeTrouble / h.losses >= 0.25) findings.push({ tone: 'bad', title: `You were short of time in ${pct(h.timeTrouble / h.losses)} of losses`, text: 'Spend less time on the opening moves you know; save it for the critical middlegame moments.' });
       const ph = Object.entries(h.lossPhase).sort((x, y) => y[1] - x[1])[0];
       findings.push({ tone: ph[0] === 'opening' ? 'bad' : 'ask', title: `Most losses end in the ${ph[0]} (${pct(ph[1] / h.losses)})`, text: ph[0] === 'opening' ? 'Losing early usually means a missed tactic or an undefended piece: your opening study and Level puzzles target this.' : ph[0] === 'middlegame' ? 'Tactics decide most middlegames: daily puzzles and your own mistakes are the best fix.' : 'Practise converting: use Play on after puzzles to finish positions against Stockfish.' });
