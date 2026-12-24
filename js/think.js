@@ -111,8 +111,10 @@ export function createThink(ctx) {
     r.tried = (r.tried || 0) + 1;
     if (ok) r.right = (r.right || 0) + 1;
     // Every answer counts towards a Coach task (think:…); the progress calendar counts one drill per 10.
-    if (r.tried % 10 === 1) logActivity(getData(), `drill:${kind}`, `think:${kind}`);
-    else logActivity(getData(), `think:${kind}`);
+    // The four What works for you activities also count together, for its Coach task.
+    const works = ['wopen', 'wtrade', 'wattack', 'wcand'].includes(kind) ? ['think:works'] : [];
+    if (r.tried % 10 === 1) logActivity(getData(), `drill:${kind}`, `think:${kind}`, ...works);
+    else logActivity(getData(), `think:${kind}`, ...works);
     let msg = '';
     if (ok) {
       r.run = (r.run || 0) + 1;

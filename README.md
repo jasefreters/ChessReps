@@ -76,9 +76,13 @@ you miss come back sooner.
   day, weakest spot and one goal for next week, with a Share my week button.
 - **Weakness map** (Your progress): each weakness as a tile, red, amber or
   green by first-try rate; tap one to practise it.
-- **Analyse my last game** (My Coach): fetches your latest chess.com game,
-  Stockfish checks it, and your three worst moments become puzzles due in
-  your review today. The username is kept on that device only
+- **Add your game** (My Coach): paste a game's PGN (or a FEN), or fetch your
+  latest chess.com game. Stockfish checks it, your three worst moments become
+  puzzles due in your review today, and the plan's "Play a game, then add it"
+  task ticks off. Each game is kept in `coach.played` (last 30); the last 10
+  count three times as much as the chess.com scan when picking thinking
+  games, and an opening lost twice lately joins the plan's openings. The
+  card says what changed. The username is kept on that device only
   (`book-moves:device:chesscom-user`, not in backups).
 - **At a glance** (each repertoire's Lines page): the whole move tree, your
   moves coloured known, learning or not learned yet.
@@ -95,8 +99,8 @@ you miss come back sooner.
   mistakes in your games (or the weaknesses chosen in a manual plan), plus
   Blunder check (first choice when you move too fast or leave pieces
   undefended), Find the defence (when your games show attacks you allowed, or on Friday
-  in place of plain puzzles), Blindfold boards when there are lots of mistakes, Analyse my last game
-  after each chess.com game, and Guess the move as the rest-day extra. Each
+  in place of plain puzzles), Blindfold boards when there are lots of mistakes, What works for you
+  (5 choices, Thursday), a game to play and add, and Guess the move as the rest-day extra. Each
   answer is logged as `think:<game>` so those tasks tick themselves.
 - **Daily challenge** (`#daily`, Tactics and My Coach): one puzzle a day, the
   same for everyone (picked from the date), with a result to share such as

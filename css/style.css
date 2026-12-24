@@ -1291,3 +1291,15 @@ dialog.summary .row { margin-top: 14px; }
 .tk-why { display: block; font-size: 0.8rem; color: var(--muted); margin-top: 3px; font-weight: 400; }
 .cand-list { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .cand-list li.chosen { text-decoration: underline; text-underline-offset: 3px; }
+
+/* Add your game */
+.lg-paste { display: grid; gap: 6px; margin: 8px 0; }
+.lg-paste textarea { width: 100%; box-sizing: border-box; font: 0.85rem/1.4 ui-monospace, Menlo, monospace; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card, transparent); color: var(--ink); resize: vertical; }
+.lg-paste-row { gap: 10px; align-items: center; flex-wrap: wrap; }
+.lg-side { display: flex; gap: 6px; align-items: center; }
+.lg-paste .hint, .lastgame .hint { margin: 0; }
+.lg-fetch { margin: 6px 0; }
+.lg-fetch summary { cursor: pointer; color: var(--accent); font-size: 0.9rem; }
+.lg-fetch .lg-form { margin-top: 8px; }
+.lg-changes { border-left: 3px solid var(--accent); padding: 4px 0 4px 10px; margin: 8px 0; }
+.lg-changes ul { margin: 4px 0 0; padding-left: 18px; }

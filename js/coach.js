@@ -320,6 +320,36 @@ export function createCoach(ctx) {
     return { thinking: games.slice(0, 2), blindfold: total >= 30 || picked.includes('hanging') && picked.includes('rushing') };
   }
 
+  // ------------------------------------------------------------ games you add
+
+  // c.played: the games you add after playing them (newest first, up to 30). Each is
+  // { id, at, color, result, family, tc, kinds, total, thrown } or, for a FEN, { id, at, fen: true }.
+  const played = () => (coach().played || []).filter((g) => !g.fen);
+  const recentPlayed = () => played().slice(0, 10);
+
+  /** Mistake kinds from your scan plus your last 10 added games, which count three times as much. */
+  function withRecentKinds(kinds = {}) {
+    const out = { ...kinds };
+    for (const g of recentPlayed()) for (const [k, n] of Object.entries(g.kinds || {})) out[k] = (out[k] || 0) + 3 * n;
+    return out;
+  }
+
+  /** An opening you've lost twice or more in your last 10 added games goes to the front. */
+  function withRecentOpenings(list = []) {
+    const tally = new Map();
+    for (const g of recentPlayed()) {
+      if (!g.family || g.family === 'Unknown opening') continue;
+      const k = `${g.color}:${g.family}`;
+      const t = tally.get(k) || { color: g.color, family: g.family, n: 0, pts: 0 };
+      t.n++;
+      t.pts += g.result === 'W' ? 1 : g.result === 'D' ? 0.5 : 0;
+      tally.set(k, t);
+    }
+    const hot = [...tally.values()].filter((t) => t.n - t.pts >= 2 && t.pts / t.n < 0.5);
+    const rest = list.filter((o) => !hot.some((h) => h.color === o.color && h.family === o.family));
+    return [...hot.map((h) => ({ ...(list.find((o) => o.color === h.color && o.family === h.family) || {}), family: h.family, color: h.color, recent: true })), ...rest].slice(0, 3);
+  }
+
   /** What a week is built from, taken from a chess.com report. */
   function reportInputs(report) {
     const c = coach();
@@ -328,7 +358,9 @@ export function createCoach(ctx) {
     if (h.losses && h.timeLosses / h.losses >= 0.2) habit.push(HABITS.clock.focus);
     if (h.afterLoss.n >= 5 && h.afterLoss.score < h.afterWin.score - 0.1) habit.push(HABITS.tilt.focus);
     if (h.losses && h.lossPhase.opening / h.losses >= 0.35) habit.push(HABITS.quick.focus);
-    const ms = c.mistakeStats;
+    const ms0 = c.mistakeStats;
+    const ms = ms0 || recentPlayed().length ? { ...(ms0 || { total: 0, winning: 0, thrown: 0 }), kinds: withRecentKinds(ms0 ? ms0.kinds : {}) } : null;
+    if (ms) ms.total = Object.values(ms.kinds).reduce((a, b) => a + b, 0);
     // Line tactics (pins, skewers, discoveries) and forks are the most often missed patterns at club level.
     let lineFocus = THEMES.line.focus;
     if (ms && ms.total) {
@@ -340,21 +372,24 @@ export function createCoach(ctx) {
     habit.unshift(lineFocus);
     const tc = bestControl(report.analysis);
     return {
-      lvl: puzzleLevel(report), openings: weakOpenings(report), themes: ['line', 'fork', 'hanging'],
-      focus: habit[0], convert: Boolean(ms && ms.winning >= 4 && ms.thrown / ms.winning >= 0.2),
+      lvl: puzzleLevel(report), openings: withRecentOpenings(weakOpenings(report)), themes: ['line', 'fork', 'hanging'],
+      focus: habit[0], convert: Boolean(ms0 && ms0.winning >= 4 && ms0.thrown / ms0.winning >= 0.2) || recentThrown() >= 2,
       playName: tc ? tc.name : report.analysis.mainClass || 'rapid', mistakes: c.mistakesSet, manual: false,
       ...thinkingFor(ms ? ms.kinds : {}, [], ms ? ms.total : 0),
     };
   }
+
+  /** Added games where you were winning (+3) and didn't win. */
+  const recentThrown = () => recentPlayed().filter((g) => g.thrown).length;
 
   /** What a week is built from, taken from the manual setup form. */
   function manualInputs(m) {
     const themes = m.themes.length ? m.themes : ['line', 'fork'];
     const focus = m.habits.length ? HABITS[m.habits[0]].focus : THEMES[themes[0]].focus;
     return {
-      lvl: LEVELS.find((l) => l.id === m.level) || LEVELS[1], openings: m.openings, themes,
-      focus, convert: m.habits.includes('convert'), playName: m.playName || 'rapid', mistakes: coach().mistakesSet, manual: true,
-      ...thinkingFor({}, [...themes, ...m.habits], 0),
+      lvl: LEVELS.find((l) => l.id === m.level) || LEVELS[1], openings: withRecentOpenings(m.openings), themes,
+      focus, convert: m.habits.includes('convert') || recentThrown() >= 2, playName: m.playName || 'rapid', mistakes: coach().mistakesSet, manual: true,
+      ...thinkingFor(withRecentKinds({}), [...themes, ...m.habits], 0),
     };
   }
 
@@ -376,8 +411,9 @@ export function createCoach(ctx) {
     const puz = (n) => ({ text: `Solve ${n} puzzles`, sub: `Level ${lvlNum} · ${lvl.name}`, href: `#puzzles-${lvl.id}`, track: { key: `puzzles:${lvl.id}`, n }, mins: n });
     const mist = (n) => (inp.mistakes ? { text: `Solve ${n} puzzles from your games`, sub: 'your own mistakes', href: `#puzzles-set-${inp.mistakes}`, track: { key: `puzzles:set-${inp.mistakes}`, n }, mins: n }
       : inp.manual ? puz(n * 2) : { text: 'Scan your games for mistakes', sub: 'turns them into puzzles (below)', href: '#coach-mistakes', mins: 2 });
-    const play = () => ({ text: `Play a ${inp.playName} game on chess.com`, sub: 'then analyse it here', href: 'https://www.chess.com/play/online', mins: 25 });
-    const analyseTask = () => ({ text: 'Analyse my last game', sub: 'its worst moments become puzzles', href: '#coach-lastgame', track: { key: 'coach:lastgame', n: 1 }, mins: 2 });
+    // Ticks off once the game is added (PGN or FEN) and Stockfish has checked it.
+    const play = () => ({ text: `Play a ${inp.playName} game, then add it`, sub: 'paste the PGN or FEN: Stockfish checks it and your plan adjusts', href: '#coach-lastgame', track: { key: 'coach:game', n: 1 }, mins: 30 });
+    const works = { text: 'What works for you: 5 choices', sub: 'practise the decisions you already make well', href: '#drill-strengths', track: { key: 'think:works', n: 5 }, mins: 6 };
     const THINK_TASKS = {
       threat: { text: "What's the threat? 10 positions", sub: 'spot what your opponent wants before you move', n: 10, mins: 6 },
       judge: { text: 'Good move or blunder? One round', sub: 'check a move before you play it', n: 10, mins: 5 },
@@ -397,10 +433,10 @@ export function createCoach(ctx) {
       [opTask(weak[0]), theme(t1, 10)],
       [mist(5), drillFor(t1)],
       [opTask(weak[1] || weak[0], true), think(g1)],
-      [theme(t2, 10), play(), analyseTask()],
+      [theme(t2, 10), play(), works],
       // Friday: Find the defence in place of plain puzzles (no own-game mistakes yet), unless it's already in the week.
       [!inp.mistakes && ![g1, g2].includes('defend') ? think('defend') : mist(5), opTask(weak[2] || weak[0]), inp.blindfold ? think('blind') : drillFor(t2 === t1 ? t3 : t2)],
-      [play(), analyseTask(), inp.convert ? { text: 'Convert 2 winning positions', sub: 'Win it from here, against Stockfish', href: '#drill-convert', track: { key: 'drill:convert', n: 2 }, mins: 10 } : think(g2)],
+      [play(), inp.convert ? { text: 'Convert 2 winning positions', sub: 'Win it from here, against Stockfish', href: '#drill-convert', track: { key: 'drill:convert', n: 2 }, mins: 10 } : think(g2)],
       [opTask(null), { text: 'Rest day', sub: 'optional: one game of Guess the move', href: '#drill-guess', rest: true }],
     ];
     days.focus = inp.focus || null;
@@ -559,9 +595,9 @@ export function createCoach(ctx) {
     for (const k of games.slice(0, 2)) items.push({ href: `#drill-${k}`, text: THINK[k].name, why: WHY[k] });
     const w = weakest(getData());
     if (w && THEMES[w] && !tasks.some((t) => String(t.href || '').includes(w))) items.push({ href: `#puzzles-theme-${w}`, text: `Puzzles: ${THEMES[w].name}`, why: 'Your weakest spot so far' });
-    const plays = tasks.some((t) => String(t.href || '').includes('chess.com/play'));
+    const plays = tasks.some((t) => t.track && t.track.key === 'coach:game');
     items.push(plays ? { href: '#warmup', text: 'Warm up before your game', why: '3 minutes: easy puzzles and your main line' } : { href: '#quick', text: 'Only got 5 minutes?', why: 'Due openings, your weakest puzzles and a thinking game' });
-    items.push({ href: '#drill-strengths', text: 'What works for you', why: 'Practise the choices you already make well' });
+    if (!inToday('#drill-strengths')) items.push({ href: '#drill-strengths', text: 'What works for you', why: 'Practise the choices you already make well' });
     items.push({ href: '#daily', text: `Daily challenge${dailyDone(getData()) ? ' ✓' : ''}`, why: 'One puzzle, the same for everyone. Share it with your mates' });
     return `
       <section class="card extras" aria-labelledby="extras-title">
@@ -586,6 +622,7 @@ export function createCoach(ctx) {
           ${ops.length ? `<li><strong>Openings:</strong> ${esc(ops.join(', '))}</li>` : ''}
           ${games.length ? `<li><strong>Thinking games:</strong> ${esc(games.join(', '))}</li>` : ''}
           ${inp.focus ? `<li><strong>Focus in every game:</strong> ${esc(inp.focus)}</li>` : ''}
+          ${played().length ? `<li><strong>Games you've added:</strong> ${plural(played().length, 'game')}. Your last ${Math.min(10, played().length)} count most when picking thinking games and openings.</li>` : ''}
         </ul>
         <p class="hint">Today's plan is the part to do each day. Extra for you today is optional. Everything else is on the <a href="#drills">Drills</a> tab.</p>
         ${manual && c.manual && c.manual.note ? `<p class="hint">${esc(c.manual.note)}</p>` : ''}
@@ -906,39 +943,130 @@ export function createCoach(ctx) {
     return null;
   }
 
+  const setLG = (x) => { lastGame = { ...lastGame, ...x }; const el = document.getElementById('lastgame-body'); if (el) el.innerHTML = lastGameBody(); };
+
   async function analyseLastGame(username) {
-    const set = (x) => { lastGame = { ...lastGame, ...x }; const el = document.getElementById('lastgame-body'); if (el) el.innerHTML = lastGameBody(); };
-    set({ busy: true, error: '', result: null, msg: 'Fetching your latest game from chess.com…' });
+    setLG({ busy: true, error: '', result: null, msg: 'Fetching your latest game from chess.com…' });
     try { localStorage.setItem(DEVICE_USER, username); } catch { /* not saved */ }
     try {
       const g = await latestGame(username);
       if (!g) throw new Error('No standard chess games found for that username in the last three months.');
-      const c = coach();
-      const keepStats = c.mistakeStats;
-      stopRequested = false;
-      const found = await scanMistakes([g], (t, frac) => set({ msg: `Stockfish is checking your moves… ${Math.round(frac * 100)}%` }));
-      c.mistakeStats = keepStats;
-      const top = found.sort((a, b) => b.drop - a.drop).slice(0, 3);
-      const data = getData();
-      const setId = `mistakes-${username.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
-      const have = new Map(data.myPuzzles.filter((p) => p.setId === setId).map((p) => [`${p.fen}|${p.line[0]}`, p]));
-      const q = (data.puzzleReview ||= {});
-      const today = dayKey(Date.now());
-      const ids = [];
-      for (const p of top) {
-        const old = have.get(`${p.fen}|${p.line[0]}`);
-        const keep = old || Object.assign(p, { set: `My mistakes · ${username}`, setId, inReview: true });
-        if (!old) data.myPuzzles.push(keep);
-        keep.inReview = true;
-        q[keep.id] = { due: today, step: 0 };
-        ids.push(keep.id);
-      }
-      logActivity(data, 'coach:lastgame');
-      persist();
-      set({ busy: false, msg: '', result: { g, items: top.map((p, i) => ({ ...p, id: ids[i] })) } });
+      await analyseGame(g, username);
     } catch (err) {
-      set({ busy: false, msg: '', error: err.message || 'Something went wrong. Try again.' });
+      setLG({ busy: false, msg: '', error: err.message || 'Something went wrong. Try again.' });
     }
+  }
+
+  /** A pasted PGN as a game, or null when it isn't one. `side` is 'w', 'b' or '' (work it out from your username). */
+  function fromPaste(text, side) {
+    const c = new Chess();
+    try { c.loadPgn(text); } catch { return null; }
+    if (!c.history().length) return null;
+    const h = c.getHeaders ? c.getHeaders() : c.header();
+    const me = (deviceUser() || coach().username || '').trim().toLowerCase();
+    const color = side || (me && (h.White || '').toLowerCase() === me ? 'w' : me && (h.Black || '').toLowerCase() === me ? 'b' : null);
+    if (!color) return { needSide: true };
+    if (h.SetUp === '1' || h.FEN) return { fromPosition: true };
+    const res = h.Result || '*';
+    const result = res === '1/2-1/2' ? 'D' : res === '1-0' || res === '0-1' ? ((res === '1-0') === (color === 'w') ? 'W' : 'L') : null;
+    const opp = color === 'w' ? h.Black : h.White;
+    return { pgn: text, color, result, opponent: opp && opp !== '?' ? opp : 'your opponent', timeControl: h.TimeControl || '', url: /^https?:/.test(h.Link || h.Site || '') ? h.Link || h.Site : '', end: Date.now() };
+  }
+
+  async function analysePaste(text, side) {
+    text = text.trim();
+    if (!text) return;
+    setLG({ busy: true, error: '', result: null, msg: 'Reading the game…' });
+    try {
+      let fen = null;
+      try { if (text.split(/\s+/).length >= 4 && !/\d\.\s*\S/.test(text)) fen = new Chess(text).fen(); } catch { fen = null; }
+      if (fen) return await analyseFen(fen);
+      const g = fromPaste(text, side);
+      if (!g) throw new Error("That isn't a PGN or FEN that can be read. On chess.com, open the game, tap Share, then copy the PGN.");
+      if (g.needSide) { setLG({ busy: false, msg: '', needSide: true, error: 'Which side were you? Choose White or Black, then press Analyse again.' }); return; }
+      if (g.fromPosition) throw new Error('That game starts from a set position. Paste a game from the start, or just the FEN.');
+      await analyseGame(g, deviceUser() || coach().username || 'my games');
+    } catch (err) {
+      setLG({ busy: false, msg: '', error: err.message || 'Something went wrong. Try again.' });
+    }
+  }
+
+  /** A FEN only: Stockfish's view of that one position. It ticks the task, but there are no moves to learn from. */
+  async function analyseFen(fen) {
+    setLG({ msg: 'Stockfish is checking the position…' });
+    const r = await analyse(fen, { depth: 16, movetime: 2500 });
+    const c = coach();
+    const id = `fen:${fen}`;
+    const list = (c.played ||= []);
+    if (!list.some((x) => x.id === id)) list.unshift({ id, at: Date.now(), fen: true });
+    c.played = list.slice(0, 30);
+    logActivity(getData(), 'coach:game');
+    persist();
+    let best = null;
+    try { best = r.best ? new Chess(fen).move({ from: r.best.slice(0, 2), to: r.best.slice(2, 4), promotion: r.best[4] }).san : null; } catch { best = null; }
+    setLG({ busy: false, msg: '', needSide: false, result: { fen, v: val(r), mate: r.mate, best, turn: fen.split(' ')[1] } });
+  }
+
+  async function analyseGame(g, name) {
+    parseGame(g);
+    if (!g.moves.length) throw new Error('That game has no moves to check.');
+    const idx = await openingIndex();
+    let key = '';
+    let opening = null;
+    for (let i = 0; i < Math.min(g.moves.length, 24); i++) { key = key ? `${key} ${g.moves[i]}` : g.moves[i]; if (idx.has(key)) opening = idx.get(key); }
+    const family = (opening || 'Unknown opening').split(':')[0];
+    const c = coach();
+    const before = planInputs();
+    const keepStats = c.mistakeStats;
+    stopRequested = false;
+    setLG({ busy: true, msg: 'Stockfish is checking your moves…' });
+    const found = await scanMistakes([g], (t, frac) => setLG({ msg: `Stockfish is checking your moves… ${Math.round(frac * 100)}%` }));
+    const gs = c.mistakeStats;
+    c.mistakeStats = keepStats;
+    const id = `${g.color}:${g.moves.join(' ').slice(0, 400)}`;
+    const list = (c.played ||= []).filter((x) => x.id !== id);
+    list.unshift({ id, at: Date.now(), color: g.color, result: g.result, family, tc: g.timeControl || '', kinds: gs.kinds, total: gs.total, thrown: gs.winning > 0 && g.result !== 'W' });
+    c.played = list.slice(0, 30);
+    const top = found.sort((a, b) => b.drop - a.drop).slice(0, 3);
+    const data = getData();
+    const setId = `mistakes-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+    const have = new Map(data.myPuzzles.filter((p) => p.setId === setId).map((p) => [`${p.fen}|${p.line[0]}`, p]));
+    const q = (data.puzzleReview ||= {});
+    const today = dayKey(Date.now());
+    const ids = [];
+    for (const p of top) {
+      const old = have.get(`${p.fen}|${p.line[0]}`);
+      const keep = old || Object.assign(p, { set: `My mistakes · ${name}`, setId, inReview: true });
+      if (!old) data.myPuzzles.push(keep);
+      keep.inReview = true;
+      q[keep.id] = { due: today, step: 0 };
+      ids.push(keep.id);
+    }
+    logActivity(data, 'coach:lastgame', 'coach:game');
+    persist();
+    setLG({ busy: false, msg: '', needSide: false, result: { g, opening, kinds: gs.kinds, items: top.map((p, i) => ({ ...p, id: ids[i] })), changes: planChanges(before, planInputs()) } });
+  }
+
+  /** The week's inputs now, or null with no plan set up. */
+  function planInputs() {
+    const c = coach();
+    if (c.mode === 'manual' && c.manual) return manualInputs(c.manual);
+    return c.report ? reportInputs(c.report) : null;
+  }
+
+  /** What a new game changed in the plan, in plain words. */
+  function planChanges(a, b) {
+    if (!b) return ['Set up your plan above (from chess.com or by hand) and every game you add will tailor it.'];
+    const out = [];
+    const name = (k) => (THINK[k] ? THINK[k].name : k);
+    const newGames = (b.thinking || []).filter((k) => !(a && a.thinking || []).includes(k));
+    if (newGames.length) out.push(`${newGames.map(name).join(' and ')} ${newGames.length === 1 ? 'is' : 'are'} now in your week.`);
+    const newOps = (b.openings || []).filter((o) => !(a && a.openings || []).some((x) => x.color === o.color && x.family === o.family));
+    for (const o of newOps) out.push(`The ${o.family} as ${o.color === 'w' ? 'White' : 'Black'} is now one of your plan's openings: you've lost it twice lately.`);
+    if (b.convert && !(a && a.convert)) out.push('Win it from here is in your week: you let winning positions slip.');
+    if (b.focus !== (a && a.focus)) out.push(`New focus in every game: ${b.focus}.`);
+    if (!out.length) out.push('Your plan stays the same. This game matches what it already works on.');
+    return out;
   }
 
   function lastGameBody() {
@@ -946,31 +1074,54 @@ export function createCoach(ctx) {
     if (s.busy) return `<p class="lg-msg" role="status"><span class="spinner" aria-hidden="true"></span> ${esc(s.msg || '')}</p>`;
     const r = s.result;
     let out = s.error ? `<p class="form-msg error" role="alert">${esc(s.error)}</p>` : '';
-    if (r) {
+    if (r && r.fen) {
+      const me = r.turn === 'w' ? 'White' : 'Black';
+      const score = r.mate != null ? (r.mate > 0 ? `${me} can force mate` : `${me} is getting mated`) : `${Math.abs(r.v) < 30 ? 'about level' : `${r.v > 0 ? me : me === 'White' ? 'Black' : 'White'} is better by ${(Math.abs(r.v) / 100).toFixed(1)}`}`;
+      out += `<p><strong>Game added ✓</strong> In this position (${me} to move), ${esc(score)}${r.best ? `; the best move is <strong>${esc(r.best)}</strong>` : ''}.</p>
+        <p class="hint">A FEN is one position, so the coach can't learn from the rest of the game. Paste the PGN next time and every move is checked.</p>`;
+    } else if (r) {
       const res = { W: 'won', L: 'lost', D: 'drew' }[r.g.result] || 'played';
-      out += `<p>You ${res} against ${esc(r.g.opponent)} as ${r.g.color === 'w' ? 'White' : 'Black'}${r.g.url ? ` · <a href="${esc(r.g.url)}" target="_blank" rel="noopener">see the game</a>` : ''}.</p>`;
+      const kinds = Object.entries(r.kinds || {}).sort((x, y) => y[1] - x[1]);
+      out += `<p><strong>Game added ✓</strong> You ${res} against ${esc(r.g.opponent)} as ${r.g.color === 'w' ? 'White' : 'Black'}${r.opening ? ` · ${esc(r.opening)}` : ''}${r.g.url ? ` · <a href="${esc(r.g.url)}" target="_blank" rel="noopener">see the game</a>` : ''}.</p>`;
+      if (kinds.length) out += `<p>Mistakes: ${esc(kinds.map(([k, n]) => `${k}${n > 1 ? ` (${n})` : ''}`).join(', '))}.</p>`;
       out += r.items.length
         ? `<ol class="lg-list">${r.items.map((p) => `<li><strong>${esc(p.title.replace(/^vs .*? · m/, 'M'))}</strong>: ${esc(p.pattern.replace(/^In the game y/, 'Y'))}.</li>`).join('')}</ol>
            <p class="hint">${r.items.length === 1 ? "It's now a puzzle" : `These ${r.items.length} are now puzzles`} in your review: due today, then back in 1, 3 and 7 days.</p>
            <p><a class="btn primary" href="#puzzles-review">Solve ${r.items.length === 1 ? 'it' : `these ${r.items.length}`} now →</a></p>`
         : '<p>No big mistakes in that game. Nicely played.</p>';
+      if (r.changes && r.changes.length) out += `<div class="lg-changes"><p class="label">Your plan</p><ul>${r.changes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
     }
     return out;
   }
 
   function lastGameHtml() {
     const name = deviceUser() || coach().username || '';
+    const s = lastGame || {};
+    const n = played().length;
     return `
     <section class="card lastgame" id="coach-lastgame" aria-labelledby="lg-title">
-      <h2 class="label" id="lg-title">Analyse my last game</h2>
-      <p class="hint">Stockfish checks your latest chess.com game and turns your three worst moments into puzzles.</p>
-      <form id="lastgame-form" class="row lg-form">
-        <label class="visually-hidden" for="lg-user">chess.com username</label>
-        <input id="lg-user" name="user" required maxlength="40" autocomplete="username" value="${esc(name)}" placeholder="chess.com username">
-        <button class="btn" type="submit" ${lastGame && lastGame.busy ? 'disabled' : ''}>Analyse</button>
+      <h2 class="label" id="lg-title">Add your game</h2>
+      <p class="hint">Played a game? Add it here. Stockfish checks every move, your three worst moments become puzzles, and your plan adjusts to what it finds.${n ? ` ${plural(n, 'game')} added so far.` : ''}</p>
+      <form id="paste-game-form" class="lg-paste">
+        <label for="lg-pgn">Paste the PGN or FEN</label>
+        <textarea id="lg-pgn" name="pgn" rows="4" placeholder="[Event &quot;Live Chess&quot;] … 1. e4 c6 2. d4 d5 …" spellcheck="false"></textarea>
+        <div class="row lg-paste-row">
+          <label class="lg-side">I was <select name="side"><option value="">${name ? `${esc(name)} (find me)` : 'choose'}</option><option value="w">White</option><option value="b">Black</option></select></label>
+          <button class="btn primary" type="submit" ${s.busy ? 'disabled' : ''}>Analyse</button>
+        </div>
+        <p class="hint">On chess.com: open the game, tap Share (or ⋯), then Copy PGN.</p>
       </form>
-      <p class="hint lg-device">Your username is remembered on this device only.</p>
+      <details class="lg-fetch">
+        <summary>Or fetch my latest chess.com game</summary>
+        <form id="lastgame-form" class="row lg-form">
+          <label class="visually-hidden" for="lg-user">chess.com username</label>
+          <input id="lg-user" name="user" required maxlength="40" autocomplete="username" value="${esc(name)}" placeholder="chess.com username">
+          <button class="btn" type="submit" ${s.busy ? 'disabled' : ''}>Fetch and analyse</button>
+        </form>
+        <p class="hint lg-device">Your username is remembered on this device only.</p>
+      </details>
       <div id="lastgame-body">${lastGameBody()}</div>
+      <p class="hint"><a href="https://www.chess.com/play/online" target="_blank" rel="noopener">Play on chess.com ↗</a></p>
     </section>`;
   }
 
@@ -1496,6 +1647,12 @@ Keep it in plain words and only use figures from my games.`;
       } else if (c.goal) c.goal.latest = { rating: Number(f.get('rating')), at: Date.now() };
       persist();
       render('coach-goal');
+      return;
+    }
+    if (e.target.id === 'paste-game-form') {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      if (!(lastGame && lastGame.busy)) analysePaste(String(f.get('pgn') || ''), String(f.get('side') || ''));
       return;
     }
     if (e.target.id === 'lastgame-form') {
