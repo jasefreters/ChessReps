@@ -108,6 +108,11 @@ you miss come back sooner.
   every capture and check before moving (against the clock, then both sides);
   a knight's shortest route around pawn-guarded squares; guess the opponent's
   plan in a master game, then watch it play on.
+- **Monthly report card** (Your progress): the month's days trained, puzzles,
+  first-try rate, puzzle rating and chess.com rating change, opening moves,
+  drills, longest streak, best week, strongest and weakest areas, personal
+  bests set and an aim for next month. ‹ › steps back through earlier months
+  (from the yearly history); Share my month and Print.
 - **Personal bests** (Your progress): longest streak, most puzzles in a
   day, highest puzzle rating and best rounds, with a note when one is beaten
   (`bests` in saved data: value and the day it was beaten).

@@ -165,3 +165,21 @@ test('Move notes: every written note is a legal line, and reasons work for every
     prev = c.move(san);
   }
 });
+
+test('Monthly report card: counts the month\'s days, puzzles and rating change, and last month separately', async () => {
+  const { monthReport } = await import('../js/progress.js');
+  const { dayKey } = await import('../js/srs.js');
+  const now = new Date();
+  const thisMonth = (d) => dayKey(new Date(now.getFullYear(), now.getMonth(), d, 12).getTime());
+  const lastMonth = (d) => dayKey(new Date(now.getFullYear(), now.getMonth() - 1, d, 12).getTime());
+  const data = { history: { [lastMonth(10)]: { p: 20, r: 900 }, [thisMonth(1)]: { p: 5, r: 920, w: { fork: [3, 5] } } }, coach: {}, bests: {} };
+  if (now.getDate() >= 2) data.history[thisMonth(2)] = { p: 7, t: 10, r: 935, w: { fork: [1, 5] } };
+  const m = monthReport(data, 0);
+  assert.strictEqual(m.trained, now.getDate() >= 2 ? 2 : 1);
+  assert.strictEqual(m.p, now.getDate() >= 2 ? 12 : 5);
+  assert.strictEqual(m.puzzle.from, 900);
+  const prev = monthReport(data, 1);
+  assert.strictEqual(prev.trained, 1);
+  assert.strictEqual(prev.p, 20);
+  assert.ok(prev.done);
+});

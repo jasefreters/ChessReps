@@ -265,6 +265,7 @@ export function progressHtml(data, esc) {
         <div class="wk-head"><h3 class="label">Your week</h3><div class="row"><a class="btn small ghost" href="#league">Mates league</a><button class="btn small" type="button" data-act="share-week">Share my week</button></div></div>
         ${weekReport(data).html}
       </div>
+      ${monthCardHtml(data)}
       <div class="card pg-card pg-wide streak-card">
         <div class="streak-text">
           <p class="pg-streak"><strong>${st.current ? `🔥 ${st.current}-day streak` : 'No streak yet: train today to start one'}</strong></p>
@@ -307,4 +308,122 @@ export function progressHtml(data, esc) {
       </div>
     </div>
   </section>`;
+}
+
+// ------------------------------------------------------------ monthly report card
+
+let monthBack = 0; // 0 = this month, 1 = last month, ...
+export function setMonthBack(n) { monthBack = Math.max(0, Math.min(11, n)); }
+
+/** The month's numbers, from the yearly history (and My Coach's saved ratings). */
+export function monthReport(data, back = monthBack) {
+  const hist = data.history || {};
+  const now = new Date();
+  const first = new Date(now.getFullYear(), now.getMonth() - back, 1, 12);
+  const last = new Date(first.getFullYear(), first.getMonth() + 1, 0, 12);
+  const end = back === 0 ? new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12) : last;
+  const keys = [];
+  for (let t = first.getTime(); t <= end.getTime() + 1; t += DAY) keys.push(dayKey(t));
+  const name = first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  let p = 0; let tm = 0; let d = 0; let trained = 0; let c = 0; let n = 0; let run = 0; let bestRun = 0;
+  const byW = {};
+  const rs = [];
+  for (const k of keys) {
+    const h = hist[k];
+    if (h && units(h) > 0) { trained++; run++; bestRun = Math.max(bestRun, run); } else run = 0;
+    if (!h) continue;
+    p += h.p || 0; tm += h.t || 0; d += h.d || 0;
+    for (const [w, [dc, dn]] of Object.entries(h.w || {})) { c += dc; n += dn; const x = (byW[w] ||= [0, 0]); x[0] += dc; x[1] += dn; }
+    if (h.r) rs.push(h.r);
+  }
+  // Puzzle rating: the last one before the month, or the month's first, to the month's last.
+  const beforeKeys = Object.keys(hist).filter((k) => k < keys[0] && hist[k].r).sort();
+  const startR = beforeKeys.length ? hist[beforeKeys[beforeKeys.length - 1]].r : rs[0] ?? null;
+  const endR = rs.length ? rs[rs.length - 1] : null;
+  // Best week: Monday to Sunday, the one with the most training in the month.
+  const weeks = {};
+  for (const k of keys) {
+    const dt = new Date(`${k}T12:00:00`);
+    const mon = dayKey(dt.getTime() - ((dt.getDay() + 6) % 7) * DAY);
+    weeks[mon] = (weeks[mon] || 0) + units(hist[k]);
+  }
+  const bestWeek = Object.entries(weeks).sort((a, b) => b[1] - a[1])[0];
+  const areas = Object.entries(byW).filter(([, [, dn]]) => dn >= 5).map(([w, [dc, dn]]) => ({ w, rate: dc / dn, n: dn })).sort((a, b) => b.rate - a.rate);
+  const nameOf = (w) => (WEAKNESSES[w] || {}).name || w;
+  // chess.com rating from My Coach's scans and the rating goal's updates.
+  const coach = data.coach || {};
+  const pts = [...(coach.history || []).map((x) => ({ at: x.at, r: x.ratings || {} }))];
+  const inMonth = (t) => t >= first.getTime() - 12 * 36e5 && t <= last.getTime() + 12 * 36e5;
+  const cls = coach.goal ? coach.goal.cls : 'Rapid';
+  const series = pts.filter((x) => x.r[cls]).map((x) => ({ at: x.at, r: x.r[cls] }));
+  if (coach.goal && coach.goal.latest) series.push({ at: coach.goal.latest.at, r: coach.goal.latest.rating });
+  series.sort((a, b) => a.at - b.at);
+  const priorR = series.filter((x) => x.at < first.getTime()).pop();
+  const monthR = series.filter((x) => inMonth(x.at));
+  const gameFrom = priorR ? priorR.r : monthR.length ? monthR[0].r : null;
+  const gameTo = monthR.length ? monthR[monthR.length - 1].r : null;
+  const bestsSet = BESTS.filter((b) => { const v = (data.bests || {})[b.id]; return v && v[1] && keys.includes(v[1]); }).map((b) => b.name);
+  const daysSoFar = keys.length;
+  const next = trained < daysSoFar * 0.5 ? `Train on ${Math.min(20, Math.max(trained + 4, 12))} days next month.`
+    : areas.length && areas[areas.length - 1].rate < 0.75 ? `Lift ${nameOf(areas[areas.length - 1].w)} to ${pct(Math.min(0.95, areas[areas.length - 1].rate + 0.1))} first try.`
+    : `Keep the habit: ${Math.max(p + 20, 100)} puzzles next month.`;
+  return {
+    name, back, done: back > 0 || now.getDate() === last.getDate(), daysSoFar, daysInMonth: last.getDate(), trained, p, t: tm, d, first: n ? c / n : null, bestRun,
+    puzzle: { from: startR, to: endR }, game: { cls, from: gameFrom, to: gameTo },
+    bestWeek: bestWeek && bestWeek[1] > 0 ? bestWeek[0] : null, strong: areas[0] && areas[0].rate >= 0.5 ? nameOf(areas[0].w) : null,
+    weak: areas.length > 1 ? nameOf(areas[areas.length - 1].w) : null, bestsSet, next,
+    goal: coach.goal ? { target: coach.goal.target, reached: Boolean(coach.goal.reached && inMonth(coach.goal.reached)) } : null,
+  };
+}
+
+const delta = (a, b) => (a === null || b === null || a === b ? '' : ` <span class="pg-change ${b > a ? 'up' : 'down'}">${b > a ? '▲ +' : '▼ '}${b - a}</span>`);
+
+export function monthCardHtml(data) {
+  const m = monthReport(data);
+  const hasOlder = Object.keys(data.history || {}).some((k) => k < dayKey(new Date(new Date().getFullYear(), new Date().getMonth() - m.back, 1, 12).getTime()));
+  const fmtWeek = (k) => `week of ${new Date(`${k}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
+  return `
+    <div class="card pg-card pg-wide month-card" id="month-card">
+      <div class="wk-head">
+        <h3 class="label">Monthly report card</h3>
+        <div class="row month-nav">
+          <button class="btn small ghost" type="button" data-act="month-prev" ${hasOlder && m.back < 11 ? '' : 'disabled'} aria-label="Previous month">‹</button>
+          <span class="month-name">${m.name}</span>
+          <button class="btn small ghost" type="button" data-act="month-next" ${m.back ? '' : 'disabled'} aria-label="Next month">›</button>
+        </div>
+      </div>
+      ${m.trained ? `
+      <dl class="wk-stats">
+        <div><dt>Days trained</dt><dd><strong>${m.trained}</strong> of ${m.done ? m.daysInMonth : m.daysSoFar}${m.done ? '' : ' so far'}</dd></div>
+        <div><dt>Puzzles solved</dt><dd><strong>${m.p}</strong></dd></div>
+        <div><dt>First try</dt><dd><strong>${m.first === null ? '–' : pct(m.first)}</strong></dd></div>
+        <div><dt>Puzzle rating</dt><dd><strong>${m.puzzle.to ?? '–'}</strong>${delta(m.puzzle.from, m.puzzle.to)}</dd></div>
+        ${m.game.to !== null ? `<div><dt>chess.com ${m.game.cls}</dt><dd><strong>${m.game.to}</strong>${delta(m.game.from, m.game.to)}</dd></div>` : ''}
+        <div><dt>Opening moves</dt><dd><strong>${m.t}</strong></dd></div>
+        <div><dt>Drills and games</dt><dd><strong>${m.d}</strong></dd></div>
+        <div><dt>Longest streak</dt><dd><strong>${m.bestRun}</strong> day${m.bestRun === 1 ? '' : 's'}</dd></div>
+      </dl>
+      <ul class="month-lines">
+        ${m.bestWeek ? `<li>Best week: <strong>${fmtWeek(m.bestWeek)}</strong></li>` : ''}
+        ${m.strong ? `<li>Strongest: <strong>${m.strong}</strong></li>` : ''}
+        ${m.weak && m.weak !== m.strong ? `<li>Needs work: <strong>${m.weak}</strong></li>` : ''}
+        ${m.bestsSet.length ? `<li>Personal bests: <strong>${m.bestsSet.join(', ')}</strong></li>` : ''}
+        ${m.goal && m.goal.reached ? `<li>🎯 Rating goal of ${m.goal.target} reached</li>` : ''}
+      </ul>
+      <p class="wk-goal"><span aria-hidden="true">🎯</span> ${m.done ? 'Next month' : 'For the rest of the month'}: ${m.next}</p>
+      <div class="row"><button class="btn small" type="button" data-act="share-month">Share my month</button><button class="btn small ghost" type="button" data-act="print-month">Print</button></div>`
+      : `<p class="hint">${m.back ? 'No training logged that month.' : 'Train today and your month starts here.'}</p>`}
+    </div>`;
+}
+
+export function monthText(data) {
+  const m = monthReport(data);
+  const ch = (a, b) => (a === null || b === null || a === b ? '' : ` (${b > a ? '+' : ''}${b - a})`);
+  return [`My chess month on Book Moves: ${m.name}`,
+    `${m.trained} of ${m.done ? m.daysInMonth : m.daysSoFar} days trained · longest streak ${m.bestRun}`,
+    `${m.p} puzzles solved${m.first === null ? '' : `, ${pct(m.first)} first try`}`,
+    m.puzzle.to === null ? '' : `Puzzle rating ${m.puzzle.to}${ch(m.puzzle.from, m.puzzle.to)}`,
+    m.game.to === null ? '' : `chess.com ${m.game.cls} ${m.game.to}${ch(m.game.from, m.game.to)}`,
+    m.strong ? `Strongest: ${m.strong}` : '', m.weak && m.weak !== m.strong ? `Needs work: ${m.weak}` : '',
+    `${m.done ? 'Next month' : 'Rest of the month'}: ${m.next}`].filter(Boolean).join('\n');
 }

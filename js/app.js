@@ -7,7 +7,7 @@ import { schedule, introduce, dayKey, startOfDay, DAY, MINUTE } from './srs.js';
 import { loadData, saveData, defaultData, normalize, backupDue, backupAsked, backupReason } from './store.js';
 import { enrolMistakes } from './review.js';
 import { seedHistory } from './activity.js';
-import { progressHtml, checkMilestones, checkBests, weekReport, weakest } from './progress.js';
+import { progressHtml, checkMilestones, checkBests, weekReport, weakest, monthCardHtml, monthText, setMonthBack, monthReport } from './progress.js';
 import { dueIds } from './review.js';
 import { SAMPLES } from './samples.js';
 import { loadOpenings, searchOpenings, numbered, guessColor } from './library.js';
@@ -1300,6 +1300,23 @@ const actions = {
     delete (L.friends || {})[el.dataset.name];
     persist();
     renderLeague();
+  },
+  'month-prev': () => { setMonthBack(monthReport(data).back + 1); document.getElementById('month-card').outerHTML = monthCardHtml(data); },
+  'month-next': () => { setMonthBack(monthReport(data).back - 1); document.getElementById('month-card').outerHTML = monthCardHtml(data); },
+  'share-month': async () => {
+    const text = monthText(data);
+    try {
+      if (navigator.share) { await navigator.share({ text }); return; }
+      await navigator.clipboard.writeText(text);
+      toast('Copied. Paste it into a message to your mates.');
+    } catch (err) { if (!err || err.name !== 'AbortError') toast("Sharing isn't available here."); }
+  },
+  'print-month': () => {
+    document.body.classList.add('print-month');
+    const done = () => { document.body.classList.remove('print-month'); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    window.print();
+    setTimeout(done, 1000);
   },
   'share-week': async () => {
     const { text } = weekReport(data);

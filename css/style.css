@@ -1265,3 +1265,21 @@ dialog.summary .row { margin-top: 14px; }
   .topbar-inner { justify-content: center; }
   .topbar nav { gap: 7px; }
 }
+
+/* Monthly report card */
+.month-nav { align-items: center; gap: 6px; }
+.month-nav .btn { min-width: 34px; padding: 0 8px; }
+.month-name { font-weight: 600; min-width: 8.5em; text-align: center; }
+.month-card .wk-stats { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+.month-lines { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 18px; }
+@media print {
+  body.print-month .topbar, body.print-month .footer, body.print-month #quick-bar, body.print-month .storage-note { display: none !important; }
+  body.print-month .app * { visibility: hidden; }
+  body.print-month .month-card, body.print-month .month-card * { visibility: visible; }
+  body.print-month .month-card { position: absolute; left: 0; top: 0; width: 100%; box-shadow: none; border: 1px solid #999; background: #fff; color: #000; }
+  body.print-month .month-card .btn { display: none; }
+}
+.month-card .wk-head { flex-wrap: wrap; gap: 6px; }
+.month-nav { flex-wrap: nowrap; margin-left: auto; }
+@media (max-width: 520px) { .month-card .wk-head .label { flex: 1 0 100%; } .month-nav { margin-left: 0; } .month-name { min-width: 0; flex: 1; } }
+@media print { body.print-month #toast { display: none !important; } }
