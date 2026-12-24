@@ -1316,3 +1316,20 @@ dialog.summary .row { margin-top: 14px; }
 .op-bar { flex: 1 1 120px; max-width: 260px; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
 .op-bar span { display: block; height: 100%; background: var(--accent); }
 .op-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* A task in today's plan is done */
+.cheer { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, 0.45); }
+.cheer-card { position: relative; z-index: 1; width: min(420px, 100%); box-sizing: border-box; padding: 22px 20px 18px; border-radius: 18px; background: var(--surface); color: var(--ink); text-align: center; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3); animation: cheer-pop 0.35s ease-out; }
+.cheer-card h2 { margin: 0 0 4px; font-size: 1.4rem; }
+.cheer-emoji { margin: 0; font-size: 2.6rem; line-height: 1.1; }
+.cheer-task { margin: 4px 0; font-weight: 600; }
+.cheer-card .hint { margin: 0 0 14px; }
+.cheer-btns { display: grid; gap: 8px; }
+.cheer-btns .btn { justify-content: center; text-align: center; }
+.cheer-confetti { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.cheer-confetti i { position: absolute; top: -12px; left: var(--x); width: 8px; height: 12px; border-radius: 2px; opacity: 0; animation: cheer-fall 2.4s var(--d) ease-in forwards; }
+.cheer-confetti .c0 { background: #e4572e; } .cheer-confetti .c1 { background: #f3a712; } .cheer-confetti .c2 { background: #29bf12; }
+.cheer-confetti .c3 { background: #2e86de; } .cheer-confetti .c4 { background: #a86cc1; }
+@keyframes cheer-fall { 0% { opacity: 1; transform: translateY(0) rotate(0); } 100% { opacity: 0.9; transform: translateY(105vh) rotate(var(--r)); } }
+@keyframes cheer-pop { from { transform: scale(0.85); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .cheer-confetti { display: none; } .cheer-card { animation: none; } }

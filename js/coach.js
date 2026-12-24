@@ -492,6 +492,18 @@ export function createCoach(ctx) {
     return { c, today, wk, dateOf, count, isDone };
   }
 
+  /** Today's tasks that aren't rest, each { key, text, href, done }, or null with no plan yet. */
+  function todayTasks() {
+    const c = coach();
+    let plan;
+    let manual = false;
+    if (c.mode === 'manual' && c.manual) { plan = buildPlan(manualInputs(c.manual)); manual = true; } else if (c.report) plan = buildPlan(reportInputs(c.report));
+    else return null;
+    const st = dayState(plan, manual);
+    return plan[st.today].map((t, j) => ({ key: `${st.dateOf(st.today)}:${t.track ? t.track.key : j}`, text: t.text, href: t.href || '#coach', done: st.isDone(st.today, j), rest: t.rest }))
+      .filter((x) => !x.rest);
+  }
+
   /** Today's plan: { done, total } of the tasks that aren't rest, or null with no plan yet. */
   function todayProgress() {
     const c = coach();
@@ -1879,5 +1891,5 @@ Keep it in plain words and only use figures from my games.`;
     }
   });
 
-  return { render, todayProgress, cleanup: () => { stopEngine(); } };
+  return { render, todayProgress, todayTasks, cleanup: () => { stopEngine(); } };
 }

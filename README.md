@@ -76,6 +76,9 @@ you miss come back sooner.
   day, weakest spot and one goal for next week, with a Share my week button.
 - **Weakness map** (Your progress): each weakness as a tile, red, amber or
   green by first-try rate; tap one to practise it.
+- **Task done** (any page): when a task in today's plan is finished, confetti
+  and a card show it, with Next (the next task), Keep going here and Return to
+  Coach's session. Each task is cheered once; when all are done it says so.
 - **Add your game** (My Coach): paste a game's PGN (or a FEN), or fetch your
   latest chess.com game. Stockfish checks it, your three worst moments become
   puzzles due in your review today, and the plan's "Play a game, then add it"

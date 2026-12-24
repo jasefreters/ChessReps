@@ -73,12 +73,62 @@ function updateRing() {
   el.innerHTML = `<svg viewBox="0 0 28 28" aria-hidden="true"><circle class="gr-track" cx="14" cy="14" r="${r}"/><circle class="gr-fill" cx="14" cy="14" r="${r}" stroke-dasharray="${(f * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 14 14)"/></svg><span class="gr-text" aria-hidden="true">${full ? '✓' : `${p.done}/${p.total}`}</span>`;
 }
 
+// ------------------------------------------------------------ a task in today's plan is done
+
+// The tasks already done today, so each one is celebrated once. On the first look after the
+// page opens, what's already done is noted without a celebration.
+let doneSeen = null;
+function checkTasksDone() {
+  if (typeof coachView === 'undefined') return;
+  let tasks = null;
+  try { tasks = coachView.todayTasks(); } catch { tasks = null; }
+  if (!tasks || !tasks.length) return;
+  const nowDone = tasks.filter((t) => t.done).map((t) => t.key);
+  if (!doneSeen) { doneSeen = new Set(nowDone); return; }
+  const fresh = tasks.find((t) => t.done && !doneSeen.has(t.key));
+  nowDone.forEach((k) => doneSeen.add(k));
+  if (fresh) setTimeout(() => celebrate(fresh, tasks), 700); // after the answer itself has shown
+}
+
+function celebrate(task, tasks) {
+  document.getElementById('cheer')?.remove();
+  const done = tasks.filter((t) => t.done).length;
+  const all = done >= tasks.length;
+  const next = tasks.find((t) => !t.done);
+  const onCoach = location.hash.replace('#', '').startsWith('coach');
+  const ext = (href) => (String(href).startsWith('http') ? 'target="_blank" rel="noopener"' : '');
+  const el = document.createElement('div');
+  el.id = 'cheer';
+  el.className = 'cheer';
+  el.innerHTML = `
+    <div class="cheer-confetti" aria-hidden="true">${Array.from({ length: all ? 70 : 40 }, (_, i) => `<i style="--x:${(Math.random() * 100).toFixed(1)}%;--d:${(Math.random() * 0.6).toFixed(2)}s;--r:${Math.round(Math.random() * 720 - 360)}deg" class="c${i % 5}"></i>`).join('')}</div>
+    <div class="cheer-card" role="dialog" aria-modal="true" aria-labelledby="cheer-title">
+      <p class="cheer-emoji" aria-hidden="true">${all ? '🏆' : '🎉'}</p>
+      <h2 id="cheer-title">${all ? "Today's plan is done!" : 'Task done!'}</h2>
+      <p class="cheer-task">${esc(task.text)} ✓</p>
+      <p class="hint">${all ? `All ${tasks.length} tasks for today. See you tomorrow.` : `${done} of ${tasks.length} tasks done today.`}</p>
+      <div class="cheer-btns">
+        ${next ? `<a class="btn primary" href="${esc(next.href)}" ${ext(next.href)} data-cheer="close">Next: ${esc(next.text)} →</a>` : ''}
+        <button class="btn ${next ? '' : 'primary'}" type="button" data-cheer="close">Keep going here</button>
+        ${onCoach ? '' : '<a class="btn ghost" href="#coach" data-cheer="close">Return to Coach\'s session</a>'}
+      </div>
+    </div>`;
+  document.body.append(el);
+  play('success');
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const close = () => { el.remove(); document.removeEventListener('keydown', onKey); };
+  document.addEventListener('keydown', onKey);
+  el.addEventListener('click', (e) => { if (e.target === el || e.target.closest('[data-cheer="close"]')) close(); });
+  el.querySelector('.cheer-btns .btn')?.focus();
+}
+
 function persist() {
   const earned = checkMilestones(data);
   const bests = checkBests(data);
   storageOk = saveData(data);
   bests.forEach((b, i) => setTimeout(() => toast(`🏆 New personal best: ${b.name}, ${b.show(b.get(data), data)}`), 900 + (earned.length + i) * 2600));
   setTimeout(updateRing, 0);
+  setTimeout(checkTasksDone, 0);
   earned.forEach((m, i) => setTimeout(() => toast(`🏅 Milestone: ${m.name}`), 900 + i * 2600)); // after any message the action itself shows, one at a time
   if (storageNote) storageNote.hidden = storageOk;
 }
@@ -1708,4 +1758,5 @@ window.addEventListener('hashchange', () => setTimeout(() => { updateRing(); upd
 persist();
 route();
 updateRing();
+checkTasksDone();
 updateQuick();
