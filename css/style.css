@@ -396,7 +396,8 @@ input[type="search"] {
   align-items: start;
 }
 .board-col { display: grid; gap: 10px; justify-items: center; min-width: 0; }
-.board-host { width: 100%; max-width: min(640px, calc(100vh - 150px)); min-width: 0; }
+/* Never taller than the window: room is left for the header and the line above the board. */
+.board-host { width: 100%; max-width: min(640px, calc(100svh - 150px)); min-width: 0; }
 .board-bar { display: flex; gap: 6px; }
 
 .panel { display: grid; gap: 16px; min-width: 0; align-content: start; }
@@ -495,7 +496,6 @@ input[type="search"] {
   position: relative;
   width: 100%;
   aspect-ratio: 1;
-  max-width: 100%;
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
@@ -631,7 +631,7 @@ input[type="search"] {
 
 @media (max-width: 860px) {
   .workspace { grid-template-columns: minmax(0, 1fr); gap: 18px; }
-  .board-host { max-width: 560px; }
+  .board-host { max-width: min(560px, calc(100svh - 120px)); }
   .app { padding-block: 18px 40px; }
 }
 @media (max-width: 560px) {
