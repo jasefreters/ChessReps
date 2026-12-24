@@ -541,13 +541,35 @@ export function createCoach(ctx) {
       ? `<p class="today-done">${real.length ? 'Done for today ✓ See you tomorrow.' : 'Rest day. See you tomorrow.'}</p>`
       : `<a class="btn primary start-btn" href="${esc(tasks[next].href || '#coach')}" ${ext(tasks[next].href)}>${started ? `Next: ${esc(tasks[next].text)} →` : "Start today's training →"}</a>`;
 
-    const opLine = ops.length ? `<div class="op-lines">${ops.map((o) => {
+    // One card per plan opening: what it is, why it's in the plan, how much is learned, and buttons.
+    const owner = (fam) => (/Defen[cs]e/.test(fam) ? 'b' : 'w');
+    const dayList = (names) => (names.length < 2 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+    const opLine = ops.length ? `<div class="op-cards">${ops.map((o, k) => {
       const r = repForOpening(o);
-      const name = `${esc(o.family)} <span class="hint">(${o.color === 'w' ? 'White' : 'Black'})</span>`;
-      const links = r ? `<a href="#train-${r.id}">Learn</a> · <a href="#drill-spar-${r.id}">Spar</a> · <a href="#lines-${r.id}">Lines</a> <span class="hint">· ${plural(R.stats(r).positions, 'move')}</span>`
-        : pending ? '<span class="hint">setting up…</span>'
-        : `<button class="linklike" type="button" data-coach="build-rep" data-color="${o.color}" data-family="${esc(o.family)}">Set up again</button>`;
-      return `<p class="op-line"><span class="label">Your opening</span> ${name} ${links}</p>`;
+      const short = o.family.replace(/ (Defense|Defence|Opening|Game)$/, '');
+      const title = owner(o.family) === o.color ? `The ${esc(short)}` : `Against the ${esc(short)}`;
+      const side = o.color === 'w' ? 'White' : 'Black';
+      const days = r ? DAY_NAMES.filter((_, i) => plan[i].some((t) => String(t.href || '').endsWith(r.id))) : [];
+      const why = [
+        o.recent ? "You've lost it twice lately in games you added." : o.score != null && o.n ? `${k === 0 ? 'Your weakest opening' : 'A weak spot'}: ${Math.round(o.score * 100)}% from ${plural(o.n, 'game')}.` : 'You picked it in your setup.',
+        days.length ? `It's in ${dayList(days.map((d) => `${d}'s`))} plan.` : '',
+      ].filter(Boolean).join(' ');
+      let body;
+      if (r) {
+        const st = R.stats(r);
+        const learned = st.positions - st.fresh;
+        const pc = st.positions ? Math.round((learned / st.positions) * 100) : 0;
+        body = `
+          <div class="op-prog"><div class="op-bar" role="img" aria-label="${pc}% learned"><span style="width:${pc}%"></span></div>
+            <span>${learned} of ${plural(st.positions, 'move')} learned${st.due ? ` · ${st.due} due today` : ''}</span></div>
+          <div class="op-btns"><a class="btn primary" href="#train-${r.id}">Learn the moves</a><a class="btn" href="#drill-spar-${r.id}">Play it against Stockfish</a><a class="btn ghost" href="#lines-${r.id}">See all lines</a></div>`;
+      } else if (pending) body = '<p class="hint">Setting up the moves…</p>';
+      else body = `<div class="op-btns"><button class="btn" type="button" data-coach="build-rep" data-color="${o.color}" data-family="${esc(o.family)}">Set it up again</button></div>`;
+      return `<section class="op-card" aria-label="Your opening: ${esc(o.family)}">
+          <p class="label">Your opening this week</p>
+          <h2 class="op-title">${title} <span class="hint">· you play ${side}</span></h2>
+          ${why ? `<p class="op-why">${esc(why)}</p>` : ''}${body}
+        </section>`;
     }).join('')}</div>` : '';
 
     return `

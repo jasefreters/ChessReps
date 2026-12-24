@@ -972,9 +972,6 @@ button.linklike { background: none; border: 0; padding: 0; cursor: pointer; font
 .today-card .start-btn { justify-self: stretch; text-align: center; min-height: 48px; display: grid; place-items: center; font-size: 1rem; }
 .today-done { margin: 0; font-weight: 600; color: var(--good); }
 .today-meta { margin: -4px 0 0; }
-.op-lines { margin-top: 12px; display: grid; gap: 6px; }
-.op-line { margin: 0; font-size: 0.9rem; line-height: 1.6; }
-.op-line .label { margin-right: 6px; }
 details.week, details.about-plan { margin-top: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: 0 14px; }
 details.week > summary, details.about-plan > summary { cursor: pointer; padding: 12px 0; font-weight: 600; min-height: 44px; box-sizing: border-box; }
 details.week[open], details.about-plan[open] { padding-bottom: 12px; }
@@ -1307,3 +1304,15 @@ dialog.summary .row { margin-top: 14px; }
 .lg-added { margin: 0; font-weight: 600; color: var(--good, #2e7d4f); }
 .lg-summary { display: grid; gap: 4px; padding: 10px 12px; border-radius: 10px; background: var(--soft, rgba(127,127,127,.08)); margin: 8px 0; }
 .lg-summary p { margin: 0; }
+
+/* Your opening cards, under Today's plan */
+.op-cards { display: grid; gap: 12px; margin-top: 14px; }
+.op-card { padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--card, transparent); display: grid; gap: 10px; }
+.op-card .label { margin: 0; }
+.op-title { margin: 0; font-size: 1.15rem; }
+.op-title .hint { font-weight: 400; font-size: 0.9rem; }
+.op-why { margin: 0; color: var(--muted); font-size: 0.9rem; }
+.op-prog { display: flex; align-items: center; gap: 10px; font-size: 0.9rem; flex-wrap: wrap; }
+.op-bar { flex: 1 1 120px; max-width: 260px; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.op-bar span { display: block; height: 100%; background: var(--accent); }
+.op-btns { display: flex; flex-wrap: wrap; gap: 8px; }
