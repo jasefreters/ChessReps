@@ -183,3 +183,42 @@ test('Monthly report card: counts the month\'s days, puzzles and rating change, 
   assert.strictEqual(prev.p, 20);
   assert.ok(prev.done);
 });
+
+test('Combining a backup from another device keeps everything on this one and adds the rest', async () => {
+  const { normalize, mergeData } = await import('../js/store.js');
+  const rep = (id, cards, extra = {}) => ({ id, name: id, color: 'w', root: 'start', nodes: { start: {} }, cards, ...extra });
+  const phone = normalize({
+    repertoires: [rep('r1', { a: { state: 'review', last: 5 } })],
+    myPuzzles: [{ id: 'p1', fen: 'x', line: ['e2e4'] }],
+    puzzleProgress: { lich1: { result: 'clean', at: 1 }, lich2: { result: 'shown', at: 1 } },
+    history: { '2026-12-20': { p: 12 }, '2026-12-21': { p: 3, w: { fork: [1, 3] } } },
+    activity: { '2026-12-21': { 'puzzles:any': 3 } },
+    bests: { day: [12, '2026-12-20'] },
+  });
+  const computer = normalize({
+    repertoires: [rep('r1', { a: { state: 'review', last: 9 }, b: { state: 'review', last: 9 } }), rep('r2', {}, { presetId: 'coach:w:Caro-Kann Defense' })],
+    myPuzzles: [{ id: 'p2', fen: 'y', line: ['d2d4'] }],
+    puzzleProgress: { lich1: { result: 'shown', at: 2 }, lich2: { result: 'clean', at: 2 }, lich3: { result: 'helped', at: 2 } },
+    history: { '2026-12-21': { p: 8, w: { fork: [4, 6] } }, '2026-12-22': { p: 5 } },
+    activity: { '2026-12-21': { 'puzzles:any': 8 } },
+    bests: { day: [9, '2026-12-22'] },
+    coach: { mode: 'manual', manual: { at: 10 }, done: { '2026-12-21:m': { '0-0': true } } },
+  });
+  const m = mergeData(phone, computer);
+  assert.deepStrictEqual(m.repertoires.map((r) => r.id), ['r1', 'r2']);
+  assert.deepStrictEqual(Object.keys(m.repertoires[0].cards).sort(), ['a', 'b']);
+  assert.strictEqual(m.repertoires[0].cards.a.last, 9); // the more recent review of the same move
+  assert.deepStrictEqual(m.myPuzzles.map((p) => p.id), ['p1', 'p2']);
+  assert.strictEqual(m.puzzleProgress.lich1.result, 'clean'); // never goes backwards
+  assert.strictEqual(m.puzzleProgress.lich2.result, 'clean');
+  assert.strictEqual(m.puzzleProgress.lich3.result, 'helped');
+  assert.deepStrictEqual(m.history['2026-12-20'], { p: 12 });
+  assert.strictEqual(m.history['2026-12-21'].p, 8); // the bigger figure, not both added
+  assert.deepStrictEqual(m.history['2026-12-21'].w.fork, [4, 6]);
+  assert.strictEqual(m.history['2026-12-22'].p, 5);
+  assert.strictEqual(m.activity['2026-12-21']['puzzles:any'], 8);
+  assert.strictEqual(m.bests.day[0], 12);
+  assert.strictEqual(m.coach.manual.at, 10);
+  // Combining the same backup again changes nothing.
+  assert.deepStrictEqual(mergeData(m, computer), m);
+});

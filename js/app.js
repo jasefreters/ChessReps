@@ -4,7 +4,7 @@ import { whyText } from './why.js';
 import * as R from './repertoire.js';
 import { importPgn, exportPgn } from './pgn.js';
 import { schedule, introduce, dayKey, startOfDay, DAY, MINUTE } from './srs.js';
-import { loadData, saveData, defaultData, normalize, backupDue, backupAsked, backupReason } from './store.js';
+import { loadData, saveData, defaultData, normalize, mergeData, backupDue, backupAsked, backupReason } from './store.js';
 import { enrolMistakes } from './review.js';
 import { seedHistory } from './activity.js';
 import { progressHtml, checkMilestones, checkBests, weekReport, weakest, monthCardHtml, monthText, setMonthBack, monthReport } from './progress.js';
@@ -442,11 +442,12 @@ function renderHome() {
           <button class="btn" type="button" data-act="send-device">Send to my other device</button>
           <label class="btn ghost file-btn">Restore backup<input type="file" id="restore-file" accept=".json,.txt,application/json,text/plain" hidden></label>
         </div>
-        <p class="hint">On the other device: open this site, then Restore backup here and choose the file you sent.</p>
+        <p class="hint">On the other device: open this site, then Restore backup here and choose the file you sent. Choose Combine to keep what's already on that device.</p>
         ${ui.pendingRestore ? `
         <div class="confirm" role="alert">
-          <p>Replace everything here with the backup (${plural(ui.pendingRestore.repertoires.length, 'repertoire')})? Your current repertoires and progress will be lost.</p>
-          <div class="row"><button class="btn danger" type="button" data-act="restore">Replace</button><button class="btn ghost" type="button" data-act="cancel">Cancel</button></div>
+          <p><strong>Add this backup to this device?</strong> It has ${plural(ui.pendingRestore.repertoires.length, 'repertoire')}${ui.pendingRestore.coach ? ', a My Coach plan' : ''} and ${plural(Object.keys(ui.pendingRestore.puzzleProgress || {}).length, 'puzzle')} tried.</p>
+          <p class="hint"><strong>Combine</strong> keeps everything here and adds what's in the backup. Where both have the same thing, the further-along one is kept. <strong>Replace</strong> wipes this device and uses only the backup.</p>
+          <div class="row"><button class="btn primary" type="button" data-act="restore-merge">Combine with what's here</button><button class="btn danger" type="button" data-act="restore">Replace everything</button><button class="btn ghost" type="button" data-act="cancel">Cancel</button></div>
         </div>` : ''}
         <p class="form-msg" id="backup-msg" role="status"></p>
       </div>
@@ -1380,6 +1381,15 @@ const actions = {
     }
   },
   'backup-later': () => { backupAsked(); document.querySelector('.backup-ask')?.remove(); },
+  'restore-merge': () => {
+    data = mergeData(data, ui.pendingRestore);
+    ui.pendingRestore = null;
+    backupAsked();
+    persist();
+    renderHome();
+    toast('Combined. Everything from both devices is here.');
+  },
+
   restore: () => {
     data = ui.pendingRestore;
     ui.pendingRestore = null;

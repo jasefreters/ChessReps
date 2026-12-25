@@ -148,7 +148,10 @@ you miss come back sooner.
 - **Send to my other device**: opens the phone's share menu (AirDrop,
   WhatsApp, email, Drive) with the backup attached, as a .txt file because
   phones won't share .json; computers without a share menu download it.
-  Restore backup reads either.
+  Restore backup reads either, and offers **Combine with what's here**
+  (`mergeData` in `js/store.js`: keeps everything on this device and adds the
+  backup; the same repertoire, puzzle or day keeps the further-along record,
+  never both added) or **Replace everything**.
 - **Drills** (its own tab, between Tactical Weaknesses and My Coach), grouped
   as Openings, Tactics, Endgames and Thinking. Line spotter (tap every pinned piece against a
   shrinking clock), Fork finder (tap every square with a safe fork), Win it
