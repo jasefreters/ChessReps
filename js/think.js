@@ -9,7 +9,10 @@
 // was made; your own answers in Guess the move and What's the threat? are checked by Stockfish live.
 
 import { Chess } from './chesslib.js';
-import { Board } from './board.js';
+import { Board as BaseBoard, knownLast, posKey } from './board.js';
+
+/** Boards here show the pieces taken from the board. */
+class Board extends BaseBoard { constructor(el, opts = {}) { super(el, { captures: true, ...opts }); } }
 import { analyse, stop as stopEngine } from './engine.js';
 import { logActivity } from './activity.js';
 import { explainPuzzle } from './explain.js';
@@ -65,9 +68,14 @@ function loadThink() {
     dataPromise = fetch(new URL('../data/think.json', import.meta.url))
       .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
       .then((d) => ({
-        pos: d.pos.map(([fen, best, s, alt, altS, thr, thrS]) => ({ fen, best, s, alt, altS, thr, thrS, turn: fen.split(' ')[1] })),
-        plans: d.plans, games: d.games, defend: (d.defend || []).map(([fen, best, s, second]) => ({ fen, best, s, second, turn: fen.split(' ')[1] })),
+        pos: d.pos.map(([fen, best, s, alt, altS, thr, thrS, lm]) => ({ fen, best, s, alt, altS, thr, thrS, lm, turn: fen.split(' ')[1] })),
+        plans: d.plans, games: d.games, defend: (d.defend || []).map(([fen, best, s, second, lm]) => ({ fen, best, s, second, lm, turn: fen.split(' ')[1] })),
       }))
+      .then((d) => {
+        // The move that led to each position, so its board can show it.
+        for (const x of [...d.pos, ...d.defend, ...d.plans]) if (x.lm) knownLast.set(posKey(x.fen), [x.lm.slice(0, 2), x.lm.slice(2, 4)]);
+        return d;
+      })
       .catch((err) => { dataPromise = null; throw err; });
   }
   return dataPromise;
@@ -167,8 +175,46 @@ export function createThink(ctx) {
         <h2 class="panel-title">${esc(s.kind === 'daily' ? "Today's puzzle" : THINK[s.kind].name)}</h2>
         <p class="meta" ${s.kind === 'daily' ? 'hidden' : ''}>${MAX[s.kind] > 1 ? `<span>Level ${level(s.kind)} of ${MAX[s.kind]}</span>` : ''}<span>${s.right} of ${s.tried} right this time</span>${r.tried ? `<span>${r.right || 0} of ${r.tried} all time</span>` : ''}</p>
       </div>
-      ${body}
+      ${withRank(body)}
       <p class="hint">${esc(THINK[s.kind].text)}</p>`;
+  }
+
+  // ------------------------------------------------------------ where your move ranks
+
+  const ordinal = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'}`;
+
+  /** Stockfish scores every legal move; the result says where the move you tried ranks. Shown in the panel. */
+  function rankMove(fen, u) {
+    const tag = {};
+    s.rank = { tag, html: null };
+    const n = new Chess(fen).moves().length;
+    analyse(fen, { multipv: n, depth: 10, movetime: Math.min(4000, 800 + n * 60) }).then((r) => {
+      if (!s || !s.rank || s.rank.tag !== tag) return;
+      const lines = (r.lines || []).filter((l) => l.pv && l.pv[0]);
+      const mine = lines.find((l) => l.pv[0] === u);
+      const best = lines[0];
+      let html;
+      if (!mine || !best) html = `Of the ${n} legal moves here, yours wasn't in Stockfish's list.`;
+      else {
+        const v = sc(mine);
+        const rank = 1 + lines.filter((l) => sc(l) > v).length;
+        const yours = esc(san(fen, u));
+        html = rank === 1
+          ? `<strong>${yours}</strong> is Stockfish's ${lines.filter((l) => sc(l) === v).length > 1 ? 'joint ' : ''}top choice of the ${n} legal moves (${esc(fmt(v))}).`
+          : `<strong>${yours}</strong> ranks <strong>${ordinal(rank)} of ${n}</strong> legal moves (${esc(fmt(v))}). Stockfish's best: ${esc(san(fen, best.pv[0]))} (${esc(fmt(sc(best)))}).`;
+      }
+      s.rank.html = html;
+      const el = document.getElementById('tk-rank');
+      if (el) el.innerHTML = html;
+    }).catch(() => { if (s && s.rank && s.rank.tag === tag) { s.rank = null; document.getElementById('tk-rank')?.remove(); } });
+  }
+
+  /** The ranking line, just above the panel's buttons. */
+  function withRank(body) {
+    if (!s || !s.rank) return body;
+    const line = `<p class="tk-rank" id="tk-rank">${s.rank.html || '<span class="spinner" aria-hidden="true"></span> Stockfish is ranking your move…'}</p>`;
+    const at = body.indexOf('<div class="row dock-actions">');
+    return at >= 0 ? body.slice(0, at) + line + body.slice(at) : body + line;
   }
 
   const status = (tone, title, text = '') => `<div class="status tone-${tone}"><p class="status-title">${title}</p>${text ? `<p class="status-text">${text}</p>` : ''}</div>`;
@@ -192,6 +238,7 @@ export function createThink(ctx) {
 
   function next() {
     if (!s) return;
+    s.rank = null;
     if (s.tick) clearInterval(s.tick);
     if (s.timer) clearTimeout(s.timer);
     ({ threat: nextThreat, winning: nextWinning, judge: nextJudge, blind: nextBlind, guess: nextGuess, plan: nextPlan, defend: nextDefend, count: nextCount, race: nextRace, scan: nextScan, knight: nextKnight, theirplan: nextTheirPlan, daily: startDaily, wopen: nextChoice, wtrade: nextChoice, wattack: nextChoice, wcand: nextCand })[s.kind]();
@@ -227,7 +274,7 @@ export function createThink(ctx) {
     });
     boards = [b];
     b.setOrientation(p.turn);
-    b.setGame(pass);
+    b.setGame(pass, knownLast.get(posKey(p.fen))); // the move that led here, before your pass
     threatPanel();
   }
 
@@ -271,6 +318,7 @@ export function createThink(ctx) {
       const v = sc(r);
       ok = v >= it.thrS - 60 && v + it.s >= 120;
     }
+    rankMove(it.pass, u);
     finishThreat({ ok, exact, san: mv.san });
     return true;
   }
@@ -562,6 +610,7 @@ export function createThink(ctx) {
       title = pts === 2 ? `${mv.san}: just as good` : pts === 1 ? `${mv.san}: decent` : `${mv.san}: Stockfish prefers theirs`;
       text = `They played ${master.san} (${fmt(sc(b))}). Yours: ${fmt(sc(a))}.`;
     }
+    rankMove(fen, yu);
     it.points += pts;
     it.guesses++;
     it.last = { pts, title: esc(title), text: esc(text) };
@@ -683,6 +732,7 @@ export function createThink(ctx) {
       v = sc(r);
       ok = v >= it.s - 60;
     }
+    rankMove(it.fen, u);
     finishDefend({ ok, san: mv.san, v });
     return true;
   }
@@ -1226,6 +1276,7 @@ export function createThink(ctx) {
     const test = new Chess(fen);
     let mv;
     try { mv = test.move(m); } catch { return false; }
+    rankMove(fen, ucis(mv));
     if (ucis(mv) === want || test.isCheckmate()) {
       it.c.move(m);
       it.idx++;

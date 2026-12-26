@@ -42,30 +42,36 @@ function boot() {
 function onLine(e) {
   const line = String(e.data);
   if (!current) return;
-  if (line.startsWith('info') && / score /.test(line) && / pv /.test(line) && !/ multipv [2-9]/.test(line)) {
+  if (line.startsWith('info') && / score /.test(line) && / pv /.test(line)) {
     const depth = Number((/ depth (\d+)/.exec(line) || [])[1] || 0);
     const cp = / score cp (-?\d+)/.exec(line);
     const mate = / score mate (-?\d+)/.exec(line);
     const pv = (/ pv (.+)$/.exec(line) || [])[1] || '';
-    current.last = { depth, cp: cp ? Number(cp[1]) : null, mate: mate ? Number(mate[1]) : null, pv: pv.split(' ') };
+    const k = Number((/ multipv (\d+)/.exec(line) || [])[1] || 1);
+    const info = { depth, cp: cp ? Number(cp[1]) : null, mate: mate ? Number(mate[1]) : null, pv: pv.split(' ') };
+    // With MultiPV, every move's latest score is kept (one line per move, ranked by Stockfish).
+    if (current.lines) current.lines[k - 1] = info;
+    if (k !== 1) return;
+    current.last = info;
     if (current.onInfo) current.onInfo(current.last);
   } else if (line.startsWith('bestmove')) {
     const done = current;
     current = null;
-    done.resolve({ ...(done.last || {}), best: line.split(' ')[1] });
+    done.resolve({ ...(done.last || {}), best: line.split(' ')[1], ...(done.lines ? { lines: done.lines.filter(Boolean) } : {}) });
   }
 }
 
 /**
  * Search a position. Scores are from the side to move's point of view.
- * options: { depth, movetime (ms), searchmoves: ['e2e4'], skill (0–20), elo (1320–3190), onInfo(info) }
- * Resolves to { best, cp, mate, pv, depth }.
+ * options: { depth, movetime (ms), searchmoves: ['e2e4'], skill (0–20), elo (1320–3190), multipv (n), onInfo(info) }
+ * Resolves to { best, cp, mate, pv, depth }, plus `lines` (each { cp, mate, pv, depth }) with multipv.
  */
 export function analyse(fen, options = {}) {
   const job = queue.then(async () => {
     await boot();
     return new Promise((resolve) => {
-      current = { resolve, onInfo: options.onInfo, last: null };
+      current = { resolve, onInfo: options.onInfo, last: null, lines: options.multipv > 1 ? [] : null };
+      worker.postMessage(`setoption name MultiPV value ${options.multipv > 1 ? Math.min(256, options.multipv) : 1}`);
       // Skill Level 0–20 (20 = full strength). Set on every search so one weaker game doesn't weaken the rest.
       worker.postMessage(`setoption name Skill Level value ${Number.isInteger(options.skill) ? options.skill : 20}`);
       // A playing strength by rating (Stockfish's own scale, lowest 1320); off unless asked for.

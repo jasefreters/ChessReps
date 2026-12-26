@@ -1333,3 +1333,20 @@ dialog.summary .row { margin-top: 14px; }
 @keyframes cheer-fall { 0% { opacity: 1; transform: translateY(0) rotate(0); } 100% { opacity: 0.9; transform: translateY(105vh) rotate(var(--r)); } }
 @keyframes cheer-pop { from { transform: scale(0.85); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .cheer-confetti { display: none; } .cheer-card { animation: none; } }
+
+/* Taken pieces above and below drill boards: the board shrinks to leave room for the two strips */
+.cap-auto { min-height: 20px; }
+.cap-auto .cap-piece { width: 18px; height: 18px; }
+.board-col:has(.cap-auto) .board-host { max-width: min(640px, calc(100svh - 196px)); }
+.tk-fig .cap-auto { max-width: none; }
+@media (max-width: 860px) {
+  .board-col:has(.cap-auto) .board-host { max-width: min(560px, calc(100svh - var(--top-h) - var(--dock-h) - 72px)); }
+  .cap-auto { max-width: min(560px, calc(100svh - var(--top-h) - var(--dock-h) - 72px)); }
+}
+@media (max-width: 860px) {
+  .board-col:has(.evalbar):has(.cap-auto) .board-host { max-width: min(560px, calc(100svh - var(--top-h) - var(--dock-h) - 112px)); }
+}
+.tk-rank { margin: 8px 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); font-size: 0.9rem; }
+/* Black taken pieces on a dark page: a faint outline so they show */
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cap-piece { filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.75)); } }
+:root[data-theme="dark"] .cap-piece { filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.75)); }

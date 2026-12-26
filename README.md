@@ -76,6 +76,12 @@ you miss come back sooner.
   day, weakest spot and one goal for next week, with a Share my week button.
 - **Weakness map** (Your progress): each weakness as a tile, red, amber or
   green by first-try rate; tap one to practise it.
+- **Drill and thinking-game boards** show the pieces taken (strips above and
+  below, +N for the side ahead; `captures: true` on `Board`) and the move
+  that led to the position (`lm` in `data/think.json`, and puzzle positions,
+  via `knownLast` in `js/board.js`). When you try a move in What's the
+  threat?, Find the defence, Guess the move or the daily challenge, Stockfish
+  scores every legal move (MultiPV) and the panel says where yours ranks.
 - **Task done** (any page): when a task in today's plan is finished, confetti
   and a card show it, with Next (the next task), Keep going here and Return to
   Coach's session. Each task is cheered once; when all are done it says so.

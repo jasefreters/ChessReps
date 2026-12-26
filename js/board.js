@@ -5,6 +5,38 @@ import { PIECES } from './pieces.js';
 import { play } from './sound.js';
 
 const FILES = 'abcdefgh';
+
+/** Last moves known for positions from the site's data (position key → [from, to]), so a board can show one. */
+export const knownLast = new Map();
+export const posKey = (fen) => String(fen).split(' ').slice(0, 4).join(' ');
+
+/** [from, to] from [from, to], { from, to } or 'e2e4'. */
+function asSquares(m) {
+  if (!m) return null;
+  if (Array.isArray(m)) return m.length >= 2 ? [m[0], m[1]] : null;
+  if (typeof m === 'string') return m.length >= 4 ? [m.slice(0, 2), m.slice(2, 4)] : null;
+  return m.from && m.to ? [m.from, m.to] : null;
+}
+
+const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+const START = { p: 8, n: 2, b: 2, r: 2, q: 1 };
+
+/**
+ * The pieces taken from the board, chess.com style: the top strip shows the pieces of the side
+ * at the bottom that have been taken, the bottom strip the other side's, with +N for the side ahead.
+ */
+function capturesHtml(board, bottom) {
+  const count = { w: { p: 0, n: 0, b: 0, r: 0, q: 0 }, b: { p: 0, n: 0, b: 0, r: 0, q: 0 } };
+  for (const p of Object.values(board)) { const t = p[1].toLowerCase(); if (t !== 'k') count[p[0]][t]++; }
+  const missing = (col) => ['p', 'n', 'b', 'r', 'q'].map((t) => [t, Math.max(0, START[t] - count[col][t])]).filter(([, n]) => n);
+  const material = (col) => Object.entries(count[col]).reduce((a, [t, n]) => a + VALUE[t] * n, 0);
+  const top = bottom === 'w' ? 'b' : 'w';
+  const diff = material(bottom) - material(top);
+  const row = (col, lead) => missing(col).map(([t, n]) => `<span class="cap-group">${`<span class="cap-piece" style="background-image:url(&quot;${PIECES[col + t.toUpperCase()]}&quot;)"></span>`.repeat(n)}</span>`).join('')
+    + (lead > 0 ? `<span class="cap-lead">+${lead}</span>` : '');
+  const label = (col) => { const m = missing(col); return m.length ? `${col === 'w' ? 'White' : 'Black'} pieces taken: ${m.map(([t, n]) => `${n} ${({ p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen' })[t]}${n > 1 ? 's' : ''}`).join(', ')}` : `No ${col === 'w' ? 'White' : 'Black'} pieces taken`; };
+  return { top: row(bottom, -diff), bottom: row(top, diff), topLabel: label(bottom), bottomLabel: label(top) };
+}
 const SVGNS = 'http://www.w3.org/2000/svg';
 
 export class Board {
@@ -44,6 +76,19 @@ export class Board {
     this.promo.className = 'board-promo';
     this.promo.hidden = true;
     el.append(this.grid, this.svg, this.promo);
+    // Taken pieces above and below the board (opts.captures), in strips next to the board element.
+    if (opts.captures && el.parentElement) {
+      const strip = (where) => {
+        const sib = where === 'top' ? el.previousElementSibling : el.nextElementSibling;
+        if (sib && sib.classList.contains('cap-auto')) return sib;
+        const d = document.createElement('div');
+        d.className = 'captures cap-auto';
+        el.insertAdjacentElement(where === 'top' ? 'beforebegin' : 'afterend', d);
+        return d;
+      };
+      this.capTop = strip('top');
+      this.capBottom = strip('bottom');
+    }
 
     this.grid.addEventListener('pointerdown', (e) => this.onDown(e));
     this.grid.addEventListener('pointermove', (e) => this.onDrag(e));
@@ -65,7 +110,8 @@ export class Board {
   setGame(game, lastMove = null) {
     const before = this.pieces;
     this.game = game;
-    this.lastMove = lastMove;
+    // With no move given, show the position's own last move when the site's data knows it.
+    this.lastMove = asSquares(lastMove) || knownLast.get(posKey(game.fen())) || null;
     this.selected = null;
     this.pieces = {};
     for (const row of game.board()) {
@@ -132,7 +178,18 @@ export class Board {
     return sq && this.game ? this.game.moves({ square: sq, verbose: true }) : [];
   }
 
+  renderCaptures() {
+    if (!this.capTop) return;
+    if (!Object.keys(this.pieces).length) { this.capTop.innerHTML = this.capBottom.innerHTML = ''; return; } // hidden pieces (Blindfold boards)
+    const c = capturesHtml(this.pieces, this.orientation);
+    this.capTop.innerHTML = c.top;
+    this.capBottom.innerHTML = c.bottom;
+    this.capTop.setAttribute('aria-label', c.topLabel);
+    this.capBottom.setAttribute('aria-label', c.bottomLabel);
+  }
+
   render() {
+    this.renderCaptures();
     const dests = new Set(this.legalFrom(this.selected).map((m) => m.to));
     for (let i = 0; i < 64; i++) {
       const sq = this.squareAt(i);

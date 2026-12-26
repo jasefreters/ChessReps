@@ -222,3 +222,15 @@ test('Combining a backup from another device keeps everything on this one and ad
   // Combining the same backup again changes nothing.
   assert.deepStrictEqual(mergeData(m, computer), m);
 });
+
+test('Thinking games data: every stored last move fits its position', async () => {
+  const { Chess } = await import('../js/chesslib.js');
+  const d = JSON.parse(readFileSync(new URL('../data/think.json', import.meta.url)));
+  const all = [...d.pos.map((x) => [x[0], x[7]]), ...d.defend.map((x) => [x[0], x[4]]), ...d.plans.map((x) => [x.fen, x.lm])].filter(([, u]) => u);
+  assert.ok(all.length > 600);
+  for (const [fen, u] of all) {
+    const c = new Chess(fen);
+    const moved = c.get(u.slice(2, 4));
+    assert.ok(moved && moved.color !== c.turn() && !c.get(u.slice(0, 2)), `${fen} ${u}`);
+  }
+});

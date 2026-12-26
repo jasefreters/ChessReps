@@ -6,7 +6,10 @@
 // Positions come from the Lichess puzzle database (CC0) and from your own games.
 
 import { Chess } from './chesslib.js';
-import { Board } from './board.js';
+import { Board as BaseBoard, knownLast, posKey } from './board.js';
+
+/** Boards here show the pieces taken from the board. */
+class Board extends BaseBoard { constructor(el, opts = {}) { super(el, { captures: true, ...opts }); } }
 import { play } from './sound.js';
 import { analyse, stop as stopEngine, whiteScore } from './engine.js';
 import * as R from './repertoire.js';
@@ -62,7 +65,8 @@ function loadPositions() {
           let solver = null;
           try {
             for (const [i, m] of moves.entries()) {
-              c.move(uci(m));
+              const mv = c.move(uci(m));
+              knownLast.set(posKey(c.fen()), [mv.from, mv.to]); // so the board shows the move that led here
               if (i === 0) solver = c.turn();
               if (!c.isGameOver()) fens.add(c.fen());
             }
