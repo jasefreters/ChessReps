@@ -247,6 +247,20 @@ export function weekReport(data) {
   return { html, text, numbers: { trained: now.trained, p: now.p, first: now.first, rating, change } };
 }
 
+/** A small card for My Coach: this week's numbers and the streak, with a link to Your progress. */
+export function progressSummaryHtml(data) {
+  const wk = weekReport(data);
+  const st = streaks(data.history || {});
+  return `
+    <section class="card pg-summary" aria-labelledby="pgs-title">
+      <div class="pgs-head"><h2 class="label" id="pgs-title">Your progress this week</h2>
+        ${st.current ? `<span class="streak">🔥 ${st.current} day${st.current === 1 ? '' : 's'} in a row</span>` : ''}</div>
+      ${wk.html.replace(/<p class="wk-line">[\s\S]*?<\/p>/, '')}
+      <a class="btn" href="#progress">See your progress →</a>
+      <p class="hint">Monthly report card, streak, weakness map, personal bests and milestones.</p>
+    </section>`;
+}
+
 export function progressHtml(data, esc) {
   const hist = data.history || {};
   const st = streaks(hist);

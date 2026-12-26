@@ -1350,3 +1350,22 @@ dialog.summary .row { margin-top: 14px; }
 /* Black taken pieces on a dark page: a faint outline so they show */
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cap-piece { filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.75)); } }
 :root[data-theme="dark"] .cap-piece { filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.75)); }
+
+/* My Coach: a short progress summary in place of the whole Your progress page */
+.pg-summary { display: grid; gap: 10px; justify-items: start; }
+.pg-summary .wk-stats { width: 100%; }
+.pgs-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; width: 100%; justify-content: space-between; }
+.pgs-head .label { margin: 0; }
+.pg-summary .hint, .pg-summary .wk-goal { margin: 0; }
+
+/* Phones: bigger tap areas for the small links and buttons, without changing how they look.
+   An invisible layer around each one takes the tap. */
+@media (max-width: 860px) {
+  .topbar nav a, .brand, .sound-toggle, .goal-ring, .back, .btn.small, .linklike { position: relative; }
+  .topbar nav a::after, .brand::after, .sound-toggle::after, .goal-ring::after, .back::after, .btn.small::after, .linklike::after {
+    content: ''; position: absolute; inset: -12px -5px;
+  }
+  .sound-toggle::after, .goal-ring::after { inset: -10px -4px; }
+  .back { display: inline-block; }
+}
+.drills-pointer { margin: 18px 0 6px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: 0.92rem; }

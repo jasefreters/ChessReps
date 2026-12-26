@@ -10,7 +10,7 @@ import { buildPreset, mergeInto } from './presets.js';
 import { analyse, stop as stopEngine } from './engine.js';
 import { activityOn, logActivity } from './activity.js';
 import { dueIds, enrolMistakes } from './review.js';
-import { progressHtml, weakest } from './progress.js';
+import { progressSummaryHtml, weakest } from './progress.js';
 import { dayKey } from './srs.js';
 import { dailyDone, THINK } from './think.js';
 
@@ -1539,7 +1539,7 @@ Keep it in plain words and only use figures from my games.`;
       ${planHtml(plan, true)}
       ${extrasHtml(plan, inp)}
       ${goalHtml()}
-      ${progressHtml(getData(), esc)}
+      ${progressSummaryHtml(getData())}
       ${backupCard()}
       <p class="more-drills"><a class="btn" href="#drills">More drills and thinking games →</a></p>
       ${claudeHtml(c.username)}
@@ -1671,7 +1671,7 @@ Keep it in plain words and only use figures from my games.`;
       ${planHtml(plan, false)}
       ${extrasHtml(plan, inp)}
       ${goalHtml()}
-      ${progressHtml(getData(), esc)}
+      ${progressSummaryHtml(getData())}
       ${backupCard()}
       <p class="more-drills"><a class="btn" href="#drills">More drills and thinking games →</a></p>
       <div class="section-head"><h2 class="section-title">Your games</h2></div>
