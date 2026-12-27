@@ -1369,3 +1369,10 @@ dialog.summary .row { margin-top: 14px; }
   .back { display: inline-block; }
 }
 .drills-pointer { margin: 18px 0 6px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: 0.92rem; }
+
+/* Phones: a back link straight under the board sits clear of it, and its tap area
+   reaches down and sideways only, so a tap on the bottom rank never hits it. */
+@media (max-width: 860px) {
+  .workspace .panel > .back { margin-top: 14px; }
+  .workspace .panel > .back::after { inset: -2px -5px -12px; }
+}
