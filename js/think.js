@@ -8,6 +8,7 @@
 // Positions and games come from the Lichess databases (CC0), rated by Stockfish when data/think.json
 // was made; your own answers in Guess the move and What's the threat? are checked by Stockfish live.
 
+import { afterMoveHtml } from './look.js';
 import { Chess } from './chesslib.js';
 import { Board as BaseBoard, knownLast, posKey } from './board.js';
 
@@ -203,6 +204,8 @@ export function createThink(ctx) {
           ? `<strong>${yours}</strong> is Stockfish's ${lines.filter((l) => sc(l) === v).length > 1 ? 'joint ' : ''}top choice of the ${n} legal moves (${esc(fmt(v))}).`
           : `<strong>${yours}</strong> ranks <strong>${ordinal(rank)} of ${n}</strong> legal moves (${esc(fmt(v))}). Stockfish's best: ${esc(san(fen, best.pv[0]))} (${esc(fmt(sc(best)))}).`;
       }
+      // Why the move helps or hurts, what a mistake costs and the better move (only now, after the answer).
+      html += afterMoveHtml(fen, u, lines);
       s.rank.html = html;
       const el = document.getElementById('tk-rank');
       if (el) el.innerHTML = html;
@@ -212,7 +215,7 @@ export function createThink(ctx) {
   /** The ranking line, just above the panel's buttons. */
   function withRank(body) {
     if (!s || !s.rank) return body;
-    const line = `<p class="tk-rank" id="tk-rank">${s.rank.html || '<span class="spinner" aria-hidden="true"></span> Stockfish is ranking your move…'}</p>`;
+    const line = `<div class="tk-rank" id="tk-rank">${s.rank.html || '<span class="spinner" aria-hidden="true"></span> Stockfish is ranking your move…'}</div>`;
     const at = body.indexOf('<div class="row dock-actions">');
     return at >= 0 ? body.slice(0, at) + line + body.slice(at) : body + line;
   }

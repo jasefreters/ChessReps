@@ -3,6 +3,7 @@
 // uploaded PGN file. Everything is worked out in the browser; only a summary
 // and the plan's ticks are saved, in this browser.
 
+import { lookHref } from './look.js';
 import { Chess } from './chesslib.js';
 import * as R from './repertoire.js';
 import { loadOpenings } from './library.js';
@@ -1165,6 +1166,7 @@ export function createCoach(ctx) {
         <p><strong>Stockfish's view</strong> (you're ${you}, ${turn} to move): ${esc(verdict)} (${esc(sc)} for you).</p>
         <p>${esc(materialWords(r.fen))}</p>
         ${r.best ? `<p>Best move here: <strong>${esc(r.best)}</strong>.</p>` : ''}
+        <p><a class="btn small" href="${lookHref(r.fen)}">Piece strength and the top 3 moves →</a></p>
       </div>
       <p class="hint">A FEN is one position, so the coach can't see your mistakes or tailor your plan from it. Next time paste the PGN (chess.com: Share, then PGN) and every move is checked.</p>`;
     } else if (r) {
@@ -1173,7 +1175,7 @@ export function createCoach(ctx) {
       out += `${addedLine()}<p>You ${res} against ${esc(r.g.opponent)} as ${r.g.color === 'w' ? 'White' : 'Black'}${r.opening ? ` · ${esc(r.opening)}` : ''}${r.g.url ? ` · <a href="${esc(r.g.url)}" target="_blank" rel="noopener">see the game</a>` : ''}.</p>`;
       if (kinds.length) out += `<p>Mistakes: ${esc(kinds.map(([k, n]) => `${k}${n > 1 ? ` (${n})` : ''}`).join(', '))}.</p>`;
       out += r.items.length
-        ? `<ol class="lg-list">${r.items.map((p) => `<li><strong>${esc(p.title.replace(/^vs .*? · m/, 'M'))}</strong>: ${esc(p.pattern.replace(/^In the game y/, 'Y'))}.</li>`).join('')}</ol>
+        ? `<ol class="lg-list">${r.items.map((p) => `<li><strong>${esc(p.title.replace(/^vs .*? · m/, 'M'))}</strong>: ${esc(p.pattern.replace(/^In the game y/, 'Y'))}. <a class="lg-look" href="${lookHref(p.fen)}">Look at this position →</a></li>`).join('')}</ol>
            <p class="hint">${r.items.length === 1 ? "It's now a puzzle" : `These ${r.items.length} are now puzzles`} in your review: due today, then back in 1, 3 and 7 days.</p>
            <p><a class="btn primary" href="#puzzles-review">Solve ${r.items.length === 1 ? 'it' : `these ${r.items.length}`} now →</a></p>`
         : '<p>No big mistakes in that game. Nicely played.</p>';

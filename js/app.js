@@ -20,6 +20,7 @@ import { createThink, THINK } from './think.js';
 import { createDrills } from './drills.js';
 import { logActivity } from './activity.js';
 import { play, soundOn, setSound } from './sound.js';
+import { renderLook, wireReasons, fenFromHash, plainReasons, lookHref } from './look.js';
 
 const app = document.getElementById('app');
 const toastEl = document.getElementById('toast');
@@ -304,7 +305,10 @@ function updateQuick() {
 
 // ---------------------------------------------------------------- routing
 
+let lookCleanup = null;
+
 function route() {
+  if (lookCleanup) { lookCleanup(); lookCleanup = null; }
   tactics.cleanup();
   coachView.cleanup();
   drillsView.cleanup();
@@ -322,6 +326,7 @@ function route() {
     const onCoach = h.startsWith('coach') || h === 'progress' || h === 'league' || h === 'quick' || h === 'warmup';
     a.classList.toggle('active', target === 'tactics' ? onTactics : target === 'drills' ? onDrills : target === 'coach' ? onCoach : !onTactics && !onDrills && !onCoach);
   });
+  if (h.startsWith('look-')) { lookCleanup = renderLook(app, fenFromHash(h.slice(5)), { Board, Chess }); window.scrollTo(0, 0); return; }
   if (h === 'quick') return startQuick();
   if (h === 'daily') { thinkView.render('daily'); window.scrollTo(0, 0); return; }
   if (h === 'league') { renderLeague(); window.scrollTo(0, 0); return; }
@@ -1063,7 +1068,9 @@ function revealAnswer() {
   const moves = expectedMoves();
   board.setArrows(moves.map(([, e]) => arrowOf(e, 'answer')));
   const names = moves.map(([san]) => R.formatMove(s.line.length, san)).join(' or ');
-  setStatus('Here is your move', `Your repertoire plays ${names}. Play it to continue.`, 'bad');
+  // Plain reasons for the repertoire move, once the answer is shown (never before).
+  const why = moves.length === 1 ? plainReasons(R.keyToFen(s.key), moves[0][1].uci) : [];
+  setStatus('Here is your move', `Your repertoire plays ${names}. Play it to continue.${why.length ? ` It helps because: ${why.map((t) => t.charAt(0).toLowerCase() + t.slice(1)).join('; ')}.` : ''}`, 'bad');
 }
 
 function giveHint() {
@@ -1569,6 +1576,14 @@ document.getElementById('quick-bar')?.addEventListener('click', (e) => {
 });
 
 app.addEventListener('submit', (e) => {
+  if (e.target.id === 'look-form') {
+    e.preventDefault();
+    const fen = String(new FormData(e.target).get('fen') || '').trim();
+    const msg = e.target.querySelector('.form-msg');
+    try { new Chess(fen); } catch { msg.textContent = "That isn't a FEN this site can read. On chess.com: open the position, Share, then copy the FEN."; return; }
+    location.hash = lookHref(fen);
+    return;
+  }
   if (e.target.classList.contains('note-form')) {
     e.preventDefault();
     const s = session;
@@ -1763,6 +1778,7 @@ if (soundBtn) {
   showSound();
 }
 
+wireReasons();
 window.addEventListener('hashchange', route);
 window.addEventListener('hashchange', () => setTimeout(() => { updateRing(); updateQuick(); }, 0));
 persist();

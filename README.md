@@ -77,6 +77,17 @@ you miss come back sooner.
   day, weakest spot and one goal for next week, with a Share my week button.
 - **Weakness map** (Your progress): each weakness as a tile, red, amber or
   green by first-try rate; tap one to practise it.
+- **Middlegame look** (`#look-<FEN>`, `js/look.js`): strength badges on each
+  piece (on/off switch), tap a piece for what helps or hurts it, Stockfish's
+  top 3 moves with plain reasons, and tapping a reason lights its squares.
+  Open it from the Drills tab (paste a FEN), finished puzzles, the worst
+  moments in Add your game and the answer box in the thinking games. After
+  a move in What's the threat?, Find the defence, Guess the move or the daily
+  challenge, the panel says why the move helps or hurts, what a mistake costs,
+  the best reply and why Stockfish's move is better. In opening training the
+  shown answer gives reasons for the repertoire move. Stockfish chooses and
+  scores the moves; `js/strength.js` (original code, no libraries) only rates
+  the pieces and words the reasons, so its numbers are a rule-of-thumb guide.
 - **Drill and thinking-game boards** show the pieces taken (strips above and
   below, +N for the side ahead; `captures: true` on `Board`) and the move
   that led to the position (`lm` in `data/think.json`, and puzzle positions,

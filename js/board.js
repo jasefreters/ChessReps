@@ -57,8 +57,11 @@ export class Board {
     this.arrows = [];
     this.drag = null;
     this.ghost = null;
+    this.badges = {}; // square -> { text, kind } (piece strength)
+    this.lit = []; // squares lit up by a tapped reason
 
     el.classList.add('board');
+    el._board = this;
     el.replaceChildren();
     this.grid = document.createElement('div');
     this.grid.className = 'board-grid';
@@ -125,8 +128,16 @@ export class Board {
       else play(Object.keys(this.pieces).length < Object.keys(before).length ? 'capture' : 'move');
     }
     this.promo.hidden = true;
+    this.badges = {};
+    this.lit = [];
     this.render();
   }
+
+  /** Piece-strength badges: square -> { text, kind: 'strong'|'ok'|'poor' }. Cleared by setGame. */
+  setBadges(map) { this.badges = map || {}; this.render(); }
+
+  /** Light up squares (a tapped reason). */
+  setLit(list) { this.lit = list || []; this.render(); }
 
   /** Show pieces without a game (position setup). `map` is square -> 'wK' etc. */
   setPieces(map) {
@@ -201,6 +212,7 @@ export class Board {
       if (sq === this.selected) cls += ' selected';
       if (dests.has(sq)) cls += this.pieces[sq] ? ' dest capture' : ' dest';
       if (this.marks[sq]) cls += ' mark-' + this.marks[sq];
+      if (this.lit.includes(sq)) cls += ' ps-lit';
       d.className = cls;
       d.dataset.square = sq;
 
@@ -211,6 +223,14 @@ export class Board {
         img.className = 'piece' + (this.drag && this.drag.active && this.drag.from === sq ? ' lifted' : '');
         img.style.backgroundImage = `url("${PIECES[p]}")`;
         kids.push(img);
+      }
+      const bd = p && this.badges[sq];
+      if (bd) {
+        const b = document.createElement('span');
+        b.className = `ps-badge ps-${bd.kind}`;
+        b.textContent = bd.text;
+        b.setAttribute('aria-hidden', 'true');
+        kids.push(b);
       }
       if (i >= 56) kids.push(coord('coord-file', sq[0]));
       if (i % 8 === 0) kids.push(coord('coord-rank', sq[1]));

@@ -5,6 +5,7 @@
 //   Opening sparring play your repertoire, then play on against Stockfish
 // Positions come from the Lichess puzzle database (CC0) and from your own games.
 
+import { lookHref } from './look.js';
 import { Chess } from './chesslib.js';
 import { Board as BaseBoard, knownLast, posKey } from './board.js';
 
@@ -191,6 +192,14 @@ export function createDrills(ctx) {
         <p class="sub">Every drill and thinking game. My Coach picks the ones for you each day; these are here whenever you want more.</p>
       </div></div>
       <a class="theme-card works-card" href="#drill-strengths"><strong>💪 What works for you</strong><span>${esc(THINK.strengths.text)}</span></a>
+      <form class="card look-form" id="look-form">
+        <h2 class="label">Middlegame look</h2>
+        <p class="hint">Paste any position (FEN) to see the strength of each piece and Stockfish's top 3 moves, each with the reasons why.</p>
+        <label class="visually-hidden" for="look-fen">FEN</label>
+        <input id="look-fen" name="fen" autocomplete="off" spellcheck="false" placeholder="r1bq1rk1/pp2bppp/2n1pn2/8/3P4/2NB1N2/PP3PPP/R1BQR1K1 w - - 6 11">
+        <div class="row"><button class="btn primary" type="submit">Look at it</button><a class="btn ghost" href="${lookHref('r1bq1rk1/pp2bppp/2n1pn2/8/3P4/2NB1N2/PP3PPP/R1BQR1K1 w - - 6 11')}">Try an example</a></div>
+        <p class="form-msg" role="status"></p>
+      </form>
       ${[
         ['Openings', 'Play your repertoire into a real game.', [['spar', DRILLS.spar]]],
         ['Tactics', 'See pins, forks and loose pieces at a glance.', [['lines', DRILLS.lines], ['forks', DRILLS.forks], ...['scan', 'threat', 'defend', 'count', 'knight'].map((k) => [k, THINK[k]])]],

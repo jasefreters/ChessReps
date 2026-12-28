@@ -1376,3 +1376,44 @@ dialog.summary .row { margin-top: 14px; }
   .workspace .panel > .back { margin-top: 14px; }
   .workspace .panel > .back::after { inset: -2px -5px -12px; }
 }
+
+/* Piece strength (js/look.js): badges on pieces, lit squares, reasons */
+.board .sq { position: relative; }
+.ps-badge {
+  position: absolute; top: 2%; right: 3%; z-index: 2; pointer-events: none;
+  min-width: 1.5em; padding: 0 0.3em; border-radius: 999px; text-align: center;
+  font: 700 clamp(9px, 2.4vw, 12px)/1.45 system-ui, sans-serif; color: #fff; background: #6b7078;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
+}
+.ps-badge.ps-strong { background: #2c7a47; }
+.ps-badge.ps-poor { background: #b13a31; }
+.sq.ps-lit::after { content: ''; position: absolute; inset: 0; background: rgba(240, 190, 60, 0.35); box-shadow: inset 0 0 0 3px rgba(200, 140, 20, 0.95); pointer-events: none; z-index: 1; }
+.ps-reasons { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; gap: 4px; }
+.ps-reason {
+  display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left; cursor: pointer;
+  padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: inherit; font: inherit; font-size: 0.88rem;
+}
+.ps-reason:hover, .ps-reason.on { border-color: #c88c14; }
+.ps-reason.on { background: rgba(240, 190, 60, 0.18); }
+.ps-sign { font-weight: 700; flex: none; width: 1em; text-align: center; }
+.ps-good .ps-sign { color: var(--good); }
+.ps-bad .ps-sign { color: var(--bad); }
+.ps-num { margin-left: auto; color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
+.ps-head { margin: 6px 0 2px; font-size: 0.9rem; }
+.ps-cost { margin: 6px 0; font-size: 0.9rem; }
+.ps-box { margin-top: 6px; }
+.ps-look { margin: 6px 0 0; }
+.ps-card { display: grid; gap: 6px; padding: 12px 14px; }
+.ps-card .label { margin: 0; }
+.ps-top { margin: 0; padding-left: 1.3em; display: grid; gap: 8px; }
+.ps-move { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ps-eval { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 0.85rem; }
+.ps-play { margin-left: auto; }
+.ps-key { display: inline-block; padding: 0 0.4em; border-radius: 999px; color: #fff; font-weight: 600; font-size: 0.8rem; background: #6b7078; }
+.ps-key.ps-strong { background: #2c7a47; }
+.ps-key.ps-poor { background: #b13a31; }
+.switch-row { display: flex; gap: 8px; align-items: center; font-size: 0.9rem; }
+.look-form { display: grid; gap: 8px; padding: 14px 16px; margin: 12px 0; }
+.look-form .label { margin: 0; }
+.look-form input { width: 100%; font: inherit; font-size: 0.85rem; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: inherit; }
+.lg-look { white-space: nowrap; font-weight: 600; }

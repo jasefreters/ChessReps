@@ -2,6 +2,7 @@
 // puzzle player (hint, solution, retry), and a setup board for adding your
 // own puzzles. Your own puzzles stay in this browser; they aren't published.
 
+import { lookLink } from './look.js';
 import { dailyDone } from './think.js';
 import { Chess } from './chesslib.js';
 import { Board } from './board.js';
@@ -430,6 +431,15 @@ export function createTactics(ctx) {
     if (ss.n % 10 === 0) { const me = s; setTimeout(() => { if (s === me && s.done) showSummary(); }, 900); }
   }
 
+  /** The position the solver faces: after the opponent's lead-in move, if there is one. */
+  function solverFen(p) {
+    try {
+      const c = new Chess(p.fen);
+      if (p.lead) c.move({ from: p.lead.slice(0, 2), to: p.lead.slice(2, 4), promotion: p.lead[4] });
+      return c.fen();
+    } catch { return p.fen; }
+  }
+
   /** The unattempted puzzle nearest your current target rating (not the one on the board). */
   function closestOpen(skip) {
     const prog = getData().puzzleProgress;
@@ -782,6 +792,7 @@ export function createTactics(ctx) {
           <p class="status-title">${esc(s.status.title)}<span class="dock-count">${s.p.rating ? `Rated ${esc(s.p.rating)} · ` : ''}${s.i + 1}/${n}</span></p>
           <p class="status-text">${esc(s.status.text)}</p>
           ${s.done && s.why && !s.free ? `<p class="status-why">${esc(s.why)}</p>` : ''}
+          ${s.done && !s.free && s.p && s.p.fen ? lookLink(solverFen(s.p), 'Piece strength and the top 3 moves') : ''}
           ${s.done && weaknessOf(s.p) ? `<p class="dock-weakness">Weakness: <strong>${esc(weaknessOf(s.p).name)}</strong></p>` : ''}
         </div>
         ${s.done && !s.free ? doneActions() : `<div class="row dock-actions">
