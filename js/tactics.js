@@ -84,10 +84,10 @@ function fromLichess(p, i, n) {
 
 function fromMine(p, i, n) {
   return {
-    id: p.id, title: p.title || `Puzzle ${i + 1}`, meta: `${i + 1} of ${n}`, fen: p.fen, lead: null, line: p.line,
+    id: p.id, title: p.title || `Puzzle ${i + 1}`, fen: p.fen, lead: null, line: p.line,
     weakness: p.weakness || null, pattern: p.pattern || '', last: p.last || null, rating: p.elo || '',
     gameMove: gameMoveOf(p),
-    ...(p.elo ? { meta: `Rated ${p.elo} · ${i + 1} of ${n}` } : {}),
+    meta: `${p.played ? `Played ${new Date(p.played).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} · ` : ''}${p.elo ? `Rated ${p.elo} · ` : ''}${i + 1} of ${n}`,
   };
 }
 

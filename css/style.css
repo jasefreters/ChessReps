@@ -1431,7 +1431,7 @@ dialog.summary .row { margin-top: 14px; }
   .tk-dock .tk-plan .tk-plan-val, .tk-dock .tk-plan .tk-why { display: block; margin: 2px 0 0; }
   .tk-dock .tk-plan strong { font-size: 0.95rem; }
   .tk-dock .tk-plan span { display: inline; margin-left: 6px; font-size: 0.85rem; }
-  #tk-panel > .back, #tk-panel > .panel-head { display: none; }
+  #tk-panel > .back, #tk-panel > .panel-head, .look-panel > .back, .look-panel > .panel-head { display: none; }
   .tk-mini { display: flex; align-items: baseline; gap: 10px; margin: 0; font-size: 0.9rem; }
   .tk-mini a { position: relative; font-weight: 700; text-decoration: none; color: var(--accent); }
   .tk-mini a::after { content: ''; position: absolute; inset: -12px -14px; }
@@ -1456,3 +1456,5 @@ dialog.summary .row { margin-top: 14px; }
 .tk-why-line .tk-line { margin: 0; font-family: var(--font-mono); font-size: 0.86rem; }
 .tk-why-line .hint { margin: 2px 0 0; }
 .dock-game { margin: 4px 0 0; font-size: 0.88rem; color: var(--ink); }
+
+.ps-summary { margin: 0 0 8px; font-size: 0.92rem; }

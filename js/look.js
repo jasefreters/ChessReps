@@ -160,11 +160,96 @@ export async function topMoves(fen, { onUpdate } = {}) {
 
 export function topMovesHtml(fen, lines) {
   if (!lines.length) return '<p class="hint">No legal moves here.</p>';
-  const white = fen.split(' ')[1] === 'w';
-  return `<ol class="ps-top">${lines.map((l) => {
-    const forWhite = white ? l : { ...l, cp: l.cp == null ? null : -l.cp, mate: l.mate == null ? null : -l.mate };
-    return `<li><p class="ps-move"><strong>${esc(sanOf(fen, l.pv[0]))}</strong> <span class="ps-eval" title="Stockfish's score, from White's side">${esc(pawns(forWhite))}</span></p>${reasonsHtml(reasonsFor(fen, l.pv[0], l), { max: 2 })}</li>`;
+  const side = fen.split(' ')[1] === 'w' ? 'White' : 'Black';
+  return `${summaryHtml(fen, lines)}<ol class="ps-top">${lines.map((l) => {
+    const r = reasonsFor(fen, l.pv[0], l);
+    const extra = pawnPlanReason(fen, l.pv[0]);
+    if (extra) r.good = [extra, ...r.good.filter((x) => x.w > 0)];
+    return `<li><p class="ps-move"><strong>${esc(sanOf(fen, l.pv[0]))}</strong> <span class="ps-eval" title="Stockfish's score for ${side}, the side to move">${esc(pawns(l))} for ${side}</span></p>${reasonsHtml(r, { max: 2 })}</li>`;
   }).join('')}</ol>`;
+}
+
+// ---------------------------------------------------------------- passed pawns and the plan in words
+
+const FILES = 'abcdefgh';
+
+/** Passed pawns of colour c ('w'|'b'): [{ sq, file, rank }]. */
+function passedPawns(fen, c) {
+  const rows = fen.split(' ')[0].split('/');
+  const pawnsOf = { w: [], b: [] };
+  rows.forEach((row, i) => {
+    let f = 0;
+    for (const ch of row) {
+      if (/\d/.test(ch)) { f += Number(ch); continue; }
+      if (ch === 'P') pawnsOf.w.push({ f, r: 8 - i });
+      if (ch === 'p') pawnsOf.b.push({ f, r: 8 - i });
+      f++;
+    }
+  });
+  const them = c === 'w' ? 'b' : 'w';
+  return pawnsOf[c].filter((p) => !pawnsOf[them].some((q) => Math.abs(q.f - p.f) <= 1 && (c === 'w' ? q.r > p.r : q.r < p.r)))
+    .map((p) => ({ sq: FILES[p.f] + p.r, file: p.f, rank: p.r }));
+}
+
+/** A clearer reason for pawn-plan moves: pushing a passed pawn, or a rook moving up to support one. */
+function pawnPlanReason(fen, uci) {
+  const c = fen.split(' ')[1];
+  const from = uci.slice(0, 2);
+  const to = uci.slice(2, 4);
+  const piece = pieceAt(fen, from);
+  if (!piece) return null;
+  const passed = passedPawns(fen, c);
+  if (piece.toLowerCase() === 'p' && passed.some((p) => p.sq === from)) {
+    return { txt: `Pushes the passed ${from[0]}-pawn towards queening`, sq: [from, to], w: 1 };
+  }
+  if (piece.toLowerCase() === 'r') {
+    const fF = FILES.indexOf(from[0]); const fR = Number(from[1]);
+    const tF = FILES.indexOf(to[0]); const tR = Number(to[1]);
+    const ahead = (p, r) => (c === 'w' ? r > p.rank : r < p.rank);
+    for (const p of passed) {
+      // Standing in front of its own passed pawn, then stepping off its path.
+      if (fF === p.file && ahead(p, fR) && !(tF === p.file && ahead(p, tR))) return { txt: `The rook clears the way for the passed ${p.sq[0]}-pawn`, sq: [to, p.sq], w: 1 };
+      // Behind the pawn on its file: the best place for a rook.
+      if (tF === p.file && !ahead(p, tR) && fF !== p.file) return { txt: `The rook gets behind the passed ${p.sq[0]}-pawn to push it on`, sq: [to, p.sq], w: 1 };
+    }
+  }
+  return null;
+}
+
+function pieceAt(fen, sq) {
+  const rows = fen.split(' ')[0].split('/');
+  const row = rows[8 - Number(sq[1])];
+  let f = 0;
+  for (const ch of row) {
+    if (/\d/.test(ch)) { f += Number(ch); continue; }
+    if (f === FILES.indexOf(sq[0])) return ch;
+    f++;
+  }
+  return null;
+}
+
+/** One line on who stands better and what the plan is, from Stockfish's best line. */
+function summaryHtml(fen, lines) {
+  const c = fen.split(' ')[1];
+  const side = c === 'w' ? 'White' : 'Black';
+  const opp = c === 'w' ? 'Black' : 'White';
+  const best = lines[0];
+  let who;
+  if (best.mate != null) who = best.mate > 0 ? `${side} has a forced mate.` : `${opp} has a forced mate.`;
+  else {
+    const v = (best.cp || 0) / 100;
+    const a = Math.abs(v);
+    const lead = a >= 3 ? `winning by about ${Math.round(a)} pawns` : a >= 1.5 ? 'clearly better' : 'a little better';
+    who = a < 0.5 ? 'The position is about level.' : `${v > 0 ? side : opp} is ${lead}.`;
+  }
+  const forcing = lines.some((l) => { const san = sanOf(fen, l.pv[0]); return /[x+#]/.test(san); });
+  const passed = passedPawns(fen, c);
+  const behind = best.mate != null ? best.mate < 0 : (best.cp || 0) <= -150;
+  const plan = behind ? 'These moves hold on best: look for active defence and chances to trade.'
+    : forcing ? 'Look at checks and captures first: a forcing move is among the best.'
+    : passed.length ? `There's no tactic here, so the plan is to improve pieces and push the passed ${passed.map((p) => p.sq[0]).filter((x, i, a) => a.indexOf(x) === i).join(' and ')}-pawn${passed.length > 1 ? 's' : ''}.`
+    : "There's no tactic here, so the plan is to improve your worst piece.";
+  return `<p class="ps-summary"><strong>${esc(who)}</strong> ${esc(plan)}</p>`;
 }
 
 /** Light up a reason's squares on the nearest board. Call once at start-up. */
@@ -202,21 +287,24 @@ export function renderLook(app, fen0, { Board, Chess, onStudied }) {
   app.innerHTML = `
   <section class="workspace look-page">
     <div class="board-col"><div id="board" class="board-host"></div></div>
-    <aside class="panel">
+    <aside class="panel look-panel">
       <a class="back" href="#drills" data-lk-back>← Back</a>
       <div class="panel-head">
         <p class="eyebrow">Middlegame look</p>
         <h1 class="panel-title">Look at this position</h1>
         <p class="meta" id="lk-turn"></p>
       </div>
-      <label class="switch-row"><input type="checkbox" id="lk-badges" ${badgesOn() ? 'checked' : ''}> Show piece strength on the board</label>
-      <div class="card ps-card" id="lk-piece" aria-live="polite"></div>
-      <div class="card ps-card">
-        <h2 class="label">Stockfish's top 3</h2>
-        <div id="lk-top"></div>
-        <div class="row"><button class="btn small" type="button" id="lk-undo" hidden>← Undo move</button><button class="btn small ghost" type="button" id="lk-flip">Flip board</button></div>
+      <div class="dock tk-dock">
+        <p class="tk-mini"><a href="#drills" data-lk-back aria-label="Back">←</a><strong>Middlegame look</strong><span id="lk-turn-mini"></span></p>
+        <div class="card ps-card">
+          <h2 class="label">Stockfish's top 3</h2>
+          <div id="lk-top"></div>
+          <div class="row"><button class="btn small" type="button" id="lk-undo" hidden>← Undo move</button><button class="btn small ghost" type="button" id="lk-flip">Flip board</button></div>
+        </div>
+        <div class="card ps-card" id="lk-piece" aria-live="polite"></div>
+        <label class="switch-row"><input type="checkbox" id="lk-badges" ${badgesOn() ? 'checked' : ''}> Show piece strength on the board</label>
+        <p class="hint">Stockfish 17.1 picks and scores the moves, on this device. The strength numbers and reasons come from simple rules (safe squares, outposts, open files, pawns, king safety), so treat them as a guide, not the engine's verdict.</p>
       </div>
-      <p class="hint">Stockfish 17.1 picks and scores the moves, on this device. The strength numbers and reasons come from simple rules (safe squares, outposts, open files, pawns, king safety), so treat them as a guide, not the engine's verdict.</p>
     </aside>
   </section>`;
   const board = new Board(document.getElementById('board'), {
@@ -244,6 +332,7 @@ export function renderLook(app, fen0, { Board, Chess, onStudied }) {
     board.setGame(game, lastMove);
     if (badgesOn()) board.setBadges(badgesFor(fen));
     document.getElementById('lk-turn').innerHTML = `<span>${game.turn() === 'w' ? 'White' : 'Black'} to move</span>`;
+    document.getElementById('lk-turn-mini').textContent = `${game.turn() === 'w' ? 'White' : 'Black'} to move`;
     document.getElementById('lk-undo').hidden = !history.length;
     selected = null;
     showPiece();

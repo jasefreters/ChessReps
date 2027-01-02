@@ -877,7 +877,7 @@ export function createCoach(ctx) {
           pattern: `In the game you played ${playedSan} (${fmt(after)}); ${bestSan} keeps ${fmt(before)}`,
           elo: g.myRating ? String(g.myRating) : undefined,
           set: `My mistakes · ${c.username}`, setId: `mistakes-${c.username.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-          created: Date.now(), source: g.url,
+          created: Date.now(), source: g.url, ...(g.end ? { played: g.end } : {}),
         };
         Object.defineProperty(item, 'drop', { value: before - after }); // how much it cost; not saved
         found.push(item);
@@ -1087,6 +1087,12 @@ export function createCoach(ctx) {
   }
 
   /** A pasted PGN as a game, or null when it isn't one. `side` is 'w', 'b' or '' (work it out from your username). */
+  /** The game's date from its PGN headers (UTCDate, else Date), or null. */
+  function pgnDate(h) {
+    const d = /^(\d{4})\.(\d{2})\.(\d{2})$/.exec(h.UTCDate || h.Date || '');
+    return d ? Date.UTC(Number(d[1]), Number(d[2]) - 1, Number(d[3]), 12) : null;
+  }
+
   function fromPaste(text, side) {
     const c = new Chess();
     try { c.loadPgn(text); } catch { return null; }
@@ -1099,7 +1105,7 @@ export function createCoach(ctx) {
     const res = h.Result || '*';
     const result = res === '1/2-1/2' ? 'D' : res === '1-0' || res === '0-1' ? ((res === '1-0') === (color === 'w') ? 'W' : 'L') : null;
     const opp = color === 'w' ? h.Black : h.White;
-    return { pgn: text, color, result, opponent: opp && opp !== '?' ? opp : 'your opponent', timeControl: h.TimeControl || '', url: /^https?:/.test(h.Link || h.Site || '') ? h.Link || h.Site : '', end: Date.now() };
+    return { pgn: text, color, result, opponent: opp && opp !== '?' ? opp : 'your opponent', timeControl: h.TimeControl || '', url: /^https?:/.test(h.Link || h.Site || '') ? h.Link || h.Site : '', end: pgnDate(h) || Date.now() };
   }
 
   async function analysePaste(text, side) {
@@ -1196,6 +1202,7 @@ export function createCoach(ctx) {
     const ids = [];
     for (const p of top) {
       const old = have.get(`${p.fen}|${p.line[0]}`);
+      if (old && p.played && !old.played) old.played = p.played; // dates for puzzles saved before they were kept
       const keep = old || Object.assign(p, { set: `My mistakes · ${name}`, setId, inReview: true });
       if (!old) data.myPuzzles.push(keep);
       keep.inReview = true;
@@ -1977,9 +1984,12 @@ Keep it in plain words and only use figures from my games.`;
         });
         const data = getData();
         const setId = `mistakes-${c.username.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
-        const have = new Set(data.myPuzzles.filter((p) => p.setId === setId).map((p) => `${p.fen}|${p.line[0]}`));
+        const have = new Map(data.myPuzzles.filter((p) => p.setId === setId).map((p) => [`${p.fen}|${p.line[0]}`, p]));
         let added = 0;
-        for (const p of found) if (!have.has(`${p.fen}|${p.line[0]}`)) { data.myPuzzles.push(p); added++; }
+        for (const p of found) {
+          const old = have.get(`${p.fen}|${p.line[0]}`);
+          if (!old) { data.myPuzzles.push(p); added++; } else if (p.played && !old.played) old.played = p.played; // dates for older puzzles
+        }
         c.mistakesSet = setId;
         enrolMistakes(data);
         persist();
