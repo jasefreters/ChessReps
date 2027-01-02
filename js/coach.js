@@ -378,9 +378,31 @@ export function createCoach(ctx) {
     return {
       lvl: puzzleLevel(report), openings: withRecentOpenings(weakOpenings(report)), themes: ['line', 'fork', 'hanging'],
       focus: habit[0], convert: Boolean(ms0 && ms0.winning >= 4 && ms0.thrown / ms0.winning >= 0.2) || recentThrown() >= 2,
-      playName: tc ? tc.name : report.analysis.mainClass || 'rapid', mistakes: c.mistakesSet, manual: false,
+      playName: tc ? tc.name : report.analysis.mainClass || 'rapid', mistakes: c.mistakesSet, manual: false, middlegame: middlegameNeed(),
       ...thinkingFor(ms ? ms.kinds : {}, [], ms ? ms.total : 0),
     };
+  }
+
+  /** Mistakes from your games that happened in the middlegame (moves 13 to 30), newest first. */
+  function middlegameMistakes() {
+    return getData().myPuzzles
+      .filter((p) => /^mistakes-/.test(p.setId || '') && p.fen)
+      .filter((p) => { const n = Number(p.fen.split(' ')[5]); return n >= 13 && n <= 30; })
+      .sort((a, b) => (b.created || 0) - (a.created || 0));
+  }
+
+  /**
+   * Does the Coach add the Middlegame look? Yes when at least 40% of the mistakes found
+   * in your games (5 or more) come in the middlegame.
+   */
+  function middlegameNeed() {
+    const ph = (coach().mistakeStats || {}).phases;
+    if (ph) {
+      const total = (ph.opening || 0) + (ph.middlegame || 0) + (ph.endgame || 0);
+      if (total >= 5) return (ph.middlegame || 0) / total >= 0.4;
+    }
+    const mine = getData().myPuzzles.filter((p) => /^mistakes-/.test(p.setId || '') && p.fen);
+    return mine.length >= 5 && middlegameMistakes().length / mine.length >= 0.4;
   }
 
   /** Added games where you were winning (+3) and didn't win. */
@@ -392,7 +414,7 @@ export function createCoach(ctx) {
     const focus = m.habits.length ? HABITS[m.habits[0]].focus : THEMES[themes[0]].focus;
     return {
       lvl: LEVELS.find((l) => l.id === m.level) || LEVELS[1], openings: withRecentOpenings(m.openings), themes,
-      focus, convert: m.habits.includes('convert') || recentThrown() >= 2, playName: tcText(m.playName || 'rapid'), mistakes: coach().mistakesSet, manual: true,
+      focus, convert: m.habits.includes('convert') || recentThrown() >= 2, playName: tcText(m.playName || 'rapid'), mistakes: coach().mistakesSet, manual: true, middlegame: middlegameNeed(),
       ...thinkingFor(withRecentKinds({}), [...themes, ...m.habits], 0),
     };
   }
@@ -418,6 +440,9 @@ export function createCoach(ctx) {
     // Ticks off once the game is added (PGN or FEN) and Stockfish has checked it.
     const play = () => ({ text: `Play a ${inp.playName} game, then add it`, sub: 'paste the PGN or FEN: Stockfish checks it and your plan adjusts', href: '#coach-lastgame', track: { key: 'coach:game', n: 1 }, mins: 30 });
     const works = { text: 'What works for you: 5 choices', sub: 'practise the decisions you already make well', href: '#drill-strengths', track: { key: 'think:works', n: 5 }, mins: 6 };
+    // Middlegame look: only when the middlegame is where your mistakes come (see middlegameNeed).
+    const mg = middlegameMistakes()[0];
+    const look = { text: 'Middlegame look: study 3 positions', sub: mg ? 'piece strength and Stockfish\'s top 3, starting with one of your own mistakes' : 'paste a middlegame position from one of your games', href: mg ? lookHref(mg.fen) : '#drills', track: { key: 'look:study', n: 3 }, mins: 10 };
     const THINK_TASKS = {
       threat: { text: "What's the threat? 10 positions", sub: 'spot what your opponent wants before you move', n: 10, mins: 6 },
       judge: { text: 'Good move or blunder? One round', sub: 'check a move before you play it', n: 10, mins: 5 },
@@ -435,11 +460,11 @@ export function createCoach(ctx) {
     const [t1, t2 = t1, t3 = t2] = themes;
     const days = [
       [opTask(weak[0]), theme(t1, 10)],
-      [mist(5), drillFor(t1)],
+      [mist(5), drillFor(t1), ...(inp.middlegame ? [look] : [])],
       [opTask(weak[1] || weak[0], true), think(g1)],
       [theme(t2, 10), play(), works],
       // Friday: Find the defence in place of plain puzzles (no own-game mistakes yet), unless it's already in the week.
-      [!inp.mistakes && ![g1, g2].includes('defend') ? think('defend') : mist(5), opTask(weak[2] || weak[0]), inp.blindfold ? think('blind') : drillFor(t2 === t1 ? t3 : t2)],
+      [!inp.mistakes && ![g1, g2].includes('defend') ? think('defend') : mist(5), opTask(weak[2] || weak[0]), inp.blindfold ? think('blind') : drillFor(t2 === t1 ? t3 : t2), ...(inp.middlegame ? [look] : [])],
       [play(), inp.convert ? { text: 'Convert 2 winning positions', sub: 'Win it from here, against Stockfish', href: '#drill-convert', track: { key: 'drill:convert', n: 2 }, mins: 10 } : think(g2)],
       [opTask(null), { text: 'Rest day', sub: 'optional: one game of Guess the move', href: '#drill-guess', rest: true }],
     ];
@@ -635,6 +660,10 @@ export function createCoach(ctx) {
     if (w && THEMES[w] && !tasks.some((t) => String(t.href || '').includes(w))) items.push({ href: `#puzzles-theme-${w}`, text: `Puzzles: ${THEMES[w].name}`, why: 'Your weakest spot so far' });
     const plays = tasks.some((t) => t.track && t.track.key === 'coach:game');
     items.push(plays ? { href: '#warmup', text: 'Warm up before your game', why: '3 minutes: easy puzzles and your main line' } : { href: '#quick', text: 'Only got 5 minutes?', why: 'Due openings, your weakest puzzles and a thinking game' });
+    if (inp.middlegame && !tasks.some((t) => t.track && t.track.key === 'look:study')) {
+      const mg = middlegameMistakes()[0];
+      items.push({ href: mg ? lookHref(mg.fen) : '#drills', text: 'Middlegame look', why: 'Most of your mistakes come in the middlegame: see why the best moves work' });
+    }
     if (!inToday('#drill-strengths')) items.push({ href: '#drill-strengths', text: 'What works for you', why: 'Practise the choices you already make well' });
     items.push({ href: '#daily', text: `Daily challenge${dailyDone(getData()) ? ' ✓' : ''}`, why: 'One puzzle, the same for everyone. Share it with your mates' });
     return `

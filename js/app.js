@@ -326,7 +326,7 @@ function route() {
     const onCoach = h.startsWith('coach') || h === 'progress' || h === 'league' || h === 'quick' || h === 'warmup';
     a.classList.toggle('active', target === 'tactics' ? onTactics : target === 'drills' ? onDrills : target === 'coach' ? onCoach : !onTactics && !onDrills && !onCoach);
   });
-  if (h.startsWith('look-')) { lookCleanup = renderLook(app, fenFromHash(h.slice(5)), { Board, Chess }); window.scrollTo(0, 0); return; }
+  if (h.startsWith('look-')) { lookCleanup = renderLook(app, fenFromHash(h.slice(5)), { Board, Chess, onStudied: () => { logActivity(data, 'look:study'); persist(); } }); window.scrollTo(0, 0); return; }
   if (h === 'quick') return startQuick();
   if (h === 'daily') { thinkView.render('daily'); window.scrollTo(0, 0); return; }
   if (h === 'league') { renderLeague(); window.scrollTo(0, 0); return; }

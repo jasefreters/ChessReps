@@ -88,6 +88,10 @@ you miss come back sooner.
   shown answer gives reasons for the repertoire move. Stockfish chooses and
   scores the moves; `js/strength.js` (original code, no libraries) only rates
   the pieces and words the reasons, so its numbers are a rule-of-thumb guide.
+  My Coach adds "Middlegame look: study 3 positions" on Tuesday and Friday
+  (and as an extra on other days) when at least 40% of the mistakes found in
+  your games, 5 or more, come in moves 13 to 30. It opens your newest
+  middlegame mistake; a position counts once Stockfish's top 3 have loaded.
 - **Drill and thinking-game boards** show the pieces taken (strips above and
   below, +N for the side ahead; `captures: true` on `Board`) and the move
   that led to the position (`lm` in `data/think.json`, and puzzle positions,

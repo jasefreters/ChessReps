@@ -189,7 +189,8 @@ const BADGE_KEY = 'book-moves:look-badges'; // on/off switch for the strength ba
 const badgesOn = () => { try { return localStorage.getItem(BADGE_KEY) !== 'off'; } catch { return true; } };
 
 /** Render #look-<fen>. Board is js/board.js's class, Chess is chess.js. */
-export function renderLook(app, fen0, { Board, Chess }) {
+export function renderLook(app, fen0, { Board, Chess, onStudied }) {
+  const studied = new Set(); // positions counted towards the plan's Middlegame look task
   let game;
   try { game = new Chess(fen0); PS.fromFen(fen0); } catch {
     app.innerHTML = `<section class="home"><a class="back" href="#drills">← Drills</a><p class="empty">That position couldn't be read. Check the FEN and try again.</p></section>`;
@@ -253,6 +254,7 @@ export function renderLook(app, fen0, { Board, Chess }) {
     topMoves(fen).then((lines) => {
       if (my !== tag || !document.getElementById('lk-top')) return;
       top.innerHTML = topMovesHtml(fen, lines);
+      if (onStudied && lines.length && !studied.has(fen)) { studied.add(fen); onStudied(fen); }
       top.querySelectorAll('.ps-top > li').forEach((li, i) => {
         const b = document.createElement('button');
         b.type = 'button'; b.className = 'btn small ghost ps-play'; b.textContent = 'Play it'; b.dataset.lkPlay = lines[i].pv[0];
