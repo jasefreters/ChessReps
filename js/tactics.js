@@ -86,8 +86,17 @@ function fromMine(p, i, n) {
   return {
     id: p.id, title: p.title || `Puzzle ${i + 1}`, meta: `${i + 1} of ${n}`, fen: p.fen, lead: null, line: p.line,
     weakness: p.weakness || null, pattern: p.pattern || '', last: p.last || null, rating: p.elo || '',
+    gameMove: gameMoveOf(p),
     ...(p.elo ? { meta: `Rated ${p.elo} · ${i + 1} of ${n}` } : {}),
   };
+}
+
+/** For a puzzle from your own games: the move you played there ({ from, to, san }), from the saved note. */
+function gameMoveOf(p) {
+  if (!/^mistakes-/.test(p.setId || '')) return null;
+  const m = /^In the game you played (\S+) \(/.exec(p.pattern || '');
+  if (!m) return null;
+  try { const mv = new Chess(p.fen).move(m[1]); return { from: mv.from, to: mv.to, san: mv.san }; } catch { return null; }
 }
 
 /** What to show once solved: the puzzle's own pattern name if it has one, else the weakness. */
@@ -365,6 +374,7 @@ export function createTactics(ctx) {
   function playerMove(m) {
     if (!s || s.kind !== 'player' || !s.awaiting) return false;
     if (s.free) return freeMove(m);
+    if (s.gameShown) { s.gameShown = false; board.setArrows([]); }
     const test = new Chess(s.chess.fen());
     let mv;
     try {
@@ -510,8 +520,19 @@ export function createTactics(ctx) {
   function hint() {
     if (!s.awaiting) return;
     s.hinted = true;
+    s.hintShown = true;
     board.mark(s.p.line[s.idx].slice(0, 2), 'hint');
     setStatus('Hint', 'Move the highlighted piece.', 'ask');
+  }
+
+  /** Show the move you played in the game (counts as a hint). */
+  function gameMove() {
+    const g = s.p.gameMove;
+    if (!g || !s.awaiting || s.idx !== 0) return;
+    s.hinted = true;
+    s.gameShown = true;
+    board.setArrows([{ from: g.from, to: g.to, kind: 'alt' }]);
+    setStatus('Your move in the game', `You played ${g.san} here (the grey arrow). Find a better move.`, 'ask');
   }
 
   function showSolution() {
@@ -815,7 +836,7 @@ export function createTactics(ctx) {
             ? (s.free
               ? `<button class="btn" type="button" data-tac="take-back" ${s.played.length > s.freeStart ? '' : 'disabled'}>← Back</button>`
               : `<button class="btn primary" type="button" data-tac="play-on">Play on</button>`)
-            : `<button class="btn" type="button" data-tac="hint" ${s.awaiting && !s.hinted ? '' : 'disabled'}>Hint</button>`}
+            : `${s.p.gameMove ? `<button class="btn" type="button" data-tac="game-move" title="Show the move you played in the game" ${s.awaiting && s.idx === 0 && !s.gameShown ? '' : 'disabled'}>My move</button>` : ''}<button class="btn" type="button" data-tac="hint" ${s.awaiting && !s.hintShown ? '' : 'disabled'}>Hint</button>`}
           <button class="btn" type="button" data-tac="solution" ${s.done || s.shown ? 'disabled' : ''}>Solution</button>
           <button class="btn ghost" type="button" data-tac="retry">Retry</button>
           <button class="btn ${s.done && s.free ? 'primary' : ''} dock-next" type="button" data-tac="next" ${n > 1 ? '' : 'disabled'}>Next →</button>
@@ -1391,6 +1412,7 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
 
   const handlers = {
     hint: () => hint(),
+    'game-move': () => gameMove(),
     solution: () => showSolution(),
     retry: () => { s.again = true; startPuzzle(); },
     next: () => goNext(),
@@ -1569,7 +1591,7 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
       if (k === 'enter' && e.target.closest('button, a')) return; // the focused button handles Enter itself
       e.preventDefault();
       goNext();
-    } else if (k === 'h' && s.awaiting && !s.hinted && !s.free) hint();
+    } else if (k === 'h' && s.awaiting && !s.hintShown && !s.free) hint();
     else if (k === 'r') { s.again = true; startPuzzle(); }
   });
 
