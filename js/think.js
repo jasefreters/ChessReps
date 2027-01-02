@@ -8,7 +8,7 @@
 // Positions and games come from the Lichess databases (CC0), rated by Stockfish when data/think.json
 // was made; your own answers in Guess the move and What's the threat? are checked by Stockfish live.
 
-import { afterMoveHtml } from './look.js';
+import { afterMoveHtml, badgesFor, reasonsFor, sideSummary, lookHref } from './look.js';
 import { Chess } from './chesslib.js';
 import { Board as BaseBoard, knownLast, posKey } from './board.js';
 import { play } from './sound.js';
@@ -356,10 +356,16 @@ export function createThink(ctx) {
     const range = s.data.pos.filter((p) => Math.abs(ws(p)) >= lo && Math.abs(ws(p)) <= hi);
     const agrees = range.filter((p) => mat(p) !== 0 && (mat(p) > 0) === (ws(p) > 0));
     const notAgainst = range.filter((p) => mat(p) === 0 || (mat(p) > 0) === (ws(p) > 0));
-    const pool = L > 3 ? range : agrees.length >= 10 ? agrees : notAgainst;
+    const pool0 = L > 3 ? range : agrees.length >= 10 ? agrees : notAgainst;
+    // Most of the time, a position where the lead isn't just a piece about to be taken: you learn to
+    // weigh the king and the pieces too. About one in three can still be "something is hanging".
+    const grab = (p) => { const c = new Chess(p.fen); const t = p.best && c.get(p.best.slice(2, 4)); return Boolean(t && V[t.type] >= 3) || Math.abs(p.s) >= 2900; };
+    const quiet = pool0.filter((p) => !grab(p));
+    const pool = Math.random() < 0.34 || quiet.length < 10 ? pool0 : quiet;
     const p = pick(fresh(pool.length ? pool : s.data.pos));
     s.seen.add(p.fen);
     s.item = { p, ws: ws(p), correct: ws(p) > 0 ? 'w' : 'b' };
+    s.badges = false;
     s.answered = false;
     const b = new Board(document.getElementById('board'));
     boards = [b];
@@ -373,18 +379,61 @@ export function createThink(ctx) {
     const L = level('winning');
     let body;
     if (choice === null) {
-      body = status('ask', `${colorName(it.p.turn)} to move. Who's winning?`, `Count the material, then king safety and active pieces. Level ${L}: one side is at least ${(GAPS[L] / 100).toFixed(1)} pawns ahead.`)
+      body = status('ask', `${colorName(it.p.turn)} to move. Who's winning?`, `${lastMoveWords(it.p)}Count the material (and any capture still to come), then king safety and active pieces. Level ${L}: one side is at least ${(GAPS[L] / 100).toFixed(1)} pawns ahead.`)
         + `<div class="row dock-actions"><button class="btn" type="button" data-tk="win-pick" data-c="w">White</button><button class="btn" type="button" data-tk="win-pick" data-c="b">Black</button></div>`;
     } else {
       const ok = choice === it.correct;
       const best = it.p.best ? san(it.p.fen, it.p.best) : '';
-      const lead = Math.abs(it.ws) >= 2900 ? 'has a forced mate' : `is ${(Math.abs(it.ws) / 100).toFixed(1)} pawns better`;
-      body = status(ok ? 'good' : 'bad', ok ? `Right: ${colorName(it.correct)}` : `Not this time: ${colorName(it.correct)}`,
-        `Stockfish says ${colorName(it.correct)} ${lead}. ${esc(materialText(it.p.fen))}.${best ? ` Best move: ${esc(best)}.` : ''}${materialWins(it) ? '' : ' Material alone misleads here: look at the king and the active pieces.'}`)
-        + nextBtn();
+      const lead = Math.abs(it.ws) >= 2900 ? 'has a forced mate' : `is ${(Math.abs(it.ws) / 100).toFixed(1)} pawns better`; // Stockfish's lead
+      const why = `<ul class="win-why">${whyWinning(it, best).map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`;
+      body = `<div class="status tone-${ok ? 'good' : 'bad'}"><p class="status-title">${ok ? 'Right' : 'Not this time'}: ${colorName(it.correct)} ${lead}</p>${why}</div>`
+        + `<div class="row dock-actions"><button class="btn ${s.badges ? 'primary' : ''}" type="button" data-tk="win-badges" aria-pressed="${Boolean(s.badges)}">Piece strength</button><a class="btn ghost" href="${lookHref(it.p.fen)}">Look deeper</a>${nextBtn().replace(/^<div class="row[^"]*">|<\/div>$/g, '')}</div>`;
       if (it.p.best) boards[0].setArrows([{ ...uci(it.p.best), kind: 'learn' }]);
     }
     panel(body);
+  }
+
+  /** The move that led here, in words ("Black's queen just moved from e8 to c6"), if it's known. */
+  function lastMoveWords(p) {
+    if (!p.lm) return '';
+    const pc = new Chess(p.fen).get(p.lm.slice(2, 4));
+    if (!pc) return '';
+    const NAME = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+    return `${colorName(pc.color)}'s ${NAME[pc.type]} just moved from ${p.lm.slice(0, 2)} to ${p.lm.slice(2, 4)}. `;
+  }
+
+  /** Why one side is better, in up to three short points that explain the lead: material, the best
+   * move, the pieces, the kings. A point that favours the other side is left out. */
+  function whyWinning(it, best) {
+    const out = [];
+    const win = it.correct;
+    const lose = win === 'w' ? 'b' : 'w';
+    const W = colorName(win);
+    const sign = (x) => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(1)}`;
+    const lower = (t) => t.charAt(0).toLowerCase() + t.slice(1);
+    out.push(materialWins(it) ? `Material: ${materialText(it.p.fen)}.` : `Material: ${materialText(it.p.fen)}, so counting alone points the wrong way.`);
+    if (best) {
+      let r = null;
+      try { r = reasonsFor(it.p.fen, it.p.best).good[0]; } catch { r = null; }
+      const check = new Chess(it.p.fen).inCheck();
+      const quiet = r && /^a quiet/i.test(r.txt);
+      out.push(check ? `${colorName(it.p.turn)} is in check; the best reply is ${best}${r && !quiet ? `: ${lower(r.txt)}` : ''}.` : `Best move ${best}${r ? `: ${lower(r.txt)}` : ''}.`);
+    }
+    let sum = null;
+    try { sum = sideSummary(it.p.fen); } catch { sum = null; }
+    if (sum) {
+      if (sum[win].act - sum[lose].act >= 0.5) out.push(`Pieces: ${W}'s are more active (${sign(sum[win].act)} against ${sign(sum[lose].act)}; see Piece strength).`);
+      if (sum[win].king - sum[lose].king >= 0.3 && sum[lose].kingWhy) out.push(`King: ${colorName(lose)}'s is less safe: ${lower(sum[lose].kingWhy)}.`);
+      const pp = sum[win].passed - sum[lose].passed;
+      if (pp > 0) out.push(`Pawns: ${W} has ${pp === 1 ? 'an extra passed pawn' : `${pp} more passed pawns`}.`);
+    }
+    // Material explains little and nothing else was found: say so rather than pretend.
+    const c = new Chess(it.p.fen);
+    let d = 0;
+    for (const row of c.board()) for (const x of row) if (x) d += (x.color === 'w' ? 1 : -1) * V[x.type];
+    const matFor = (win === 'w' ? d : -d) * 100;
+    if (out.length <= 2 && Math.abs(it.ws) < 2900 && matFor < Math.abs(it.ws) / 2) out.push(`The rest of the lead comes from what happens next: Look deeper shows Stockfish's line.`);
+    return out.slice(0, 3); // three points fit under the board on a phone
   }
 
   /** Whether counting material points the right way. */
@@ -1816,6 +1865,11 @@ export function createThink(ctx) {
     const act = el.dataset.tk;
     if (act === 'next') return next();
     if (act === 'reveal' && s.kind === 'threat' && !s.answered && !s.checking) return finishThreat({ ok: false, shown: true });
+    if (act === 'win-badges' && s.kind === 'winning' && s.answered) {
+      s.badges = !s.badges;
+      boards[0].setBadges(s.badges ? badgesFor(s.item.p.fen) : {});
+      return winningPanel(s.item.choice);
+    }
     if (act === 'win-pick' && s.kind === 'winning' && !s.answered) {
       const c = el.dataset.c;
       s.answered = true;
@@ -1823,6 +1877,7 @@ export function createThink(ctx) {
       const ok = c === s.item.correct;
       if (ok) s.right++;
       score('winning', ok);
+      s.item.choice = c;
       return winningPanel(c);
     }
     if (act === 'judge' && s.kind === 'judge' && !s.answered) {

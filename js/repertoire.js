@@ -114,8 +114,15 @@ export function computeTargets(rep, now, newKeys) {
   return targets;
 }
 
-/** Weight of an opponent move: named theory behind it (ready-made repertoires) or main line first. */
+// How often players at your level choose each reply (js/replies.js sets this once its data is loaded).
+let replyStats = null; // { weight(key, san), share(key, san) } or null
+export function setReplyWeights(stats) { replyStats = stats; }
+
+/** Weight of an opponent move: what players at your level choose, else named theory behind it
+ * (ready-made repertoires), else main line first. */
 function edgeWeight(rep, key, san, index) {
+  const real = replyStats && replyStats.weight(key, san);
+  if (real !== undefined && real !== null) return real;
   const w = rep.weights && rep.weights[`${key}|${san}`];
   return w || (index === 0 ? 2 : 1);
 }
@@ -128,22 +135,28 @@ function edgeWeight(rep, key, san, index) {
 export function lines(rep, limit = 2000) {
   const out = [];
   const seen = new Set([rep.root]);
-  const walk = (key, moves, keys, prob) => {
+  // meet: with statistics loaded, the estimated share of games that follow this line (the same number
+  // the order uses: real shares where there are statistics, theory weights deeper down).
+  const walk = (key, moves, keys, prob, meet) => {
     if (out.length >= limit) return;
     const list = edges(rep, key).filter(([, e]) => !seen.has(e.to));
     if (!list.length) {
-      if (moves.length) out.push({ moves, keys, endKey: key, prob });
+      if (moves.length) out.push({ moves, keys, endKey: key, prob, meet: meet == null ? null : prob });
       return;
     }
     const opponent = sideToMove(key) !== rep.color;
     const total = opponent ? list.reduce((a, [san], i) => a + edgeWeight(rep, key, san, i), 0) : 1;
     list.forEach(([san, e], i) => {
       seen.add(e.to);
-      walk(e.to, [...moves, san], [...keys, key], prob * (opponent ? edgeWeight(rep, key, san, i) / total : 1));
+      // With statistics, a reply counts by its share of all games here (prepared or not), so a rare
+      // reply with only one prepared sibling doesn't count as half. Without, theory weights as before.
+      const sh = opponent && replyStats ? replyStats.share(key, san) : undefined;
+      const step = !opponent ? 1 : sh !== undefined ? Math.max(sh, 0.001) : edgeWeight(rep, key, san, i) / total;
+      walk(e.to, [...moves, san], [...keys, key], prob * step, meet == null ? null : meet * (sh !== undefined ? sh : 1));
       seen.delete(e.to);
     });
   };
-  walk(rep.root, [], [], 1);
+  walk(rep.root, [], [], 1, replyStats ? 1 : null);
   out.forEach((l, i) => {
     l.order = i;
     l.id = l.moves.join(' ');

@@ -1496,3 +1496,13 @@ dialog.summary .row { margin-top: 14px; }
   color: #fff; background: rgba(30, 32, 36, 0.92); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
 }
 .board-note[hidden] { display: none; }
+
+/* Repertoire lines: what players at your level reply */
+.reply-band select { width: auto; display: inline-block; margin: 2px 0; font: inherit; padding: 4px 6px; border-radius: 8px; border: 1px solid var(--line, #ccc); background: var(--card, transparent); color: inherit; max-width: 100%; }
+.line-meet { font-size: .85em; font-weight: 500; color: var(--muted, #667); }
+
+/* Who's winning: the reasons after an answer */
+.win-why { margin: 1px 0 0; padding-left: 1em; font-size: .8rem; line-height: 1.22; }
+.win-why li + li { margin-top: 0; }
+.dock .status:has(.win-why) { padding-top: 5px; padding-bottom: 5px; }
+.dock .status:has(.win-why) .status-title { margin: 0; }

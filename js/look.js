@@ -562,3 +562,22 @@ export function renderLook(app, fen0, { Board, Chess, onStudied }) {
   start();
   return () => { tag++; app.removeEventListener('click', onClick); app.removeEventListener('change', onChange); };
 }
+
+/** Each side in a few numbers: how active its pieces are (strength above their usual value, kings and
+ * pawns left out), how safe its king is, its passed pawns, and the main reason its king is unsafe. */
+export function sideSummary(fen) {
+  const all = PS.strength(PS.fromFen(fen));
+  const side = (s) => {
+    const mine = all.filter((x) => x.s === s);
+    const king = mine.find((x) => x.t === 6);
+    const kingBad = king ? king.T.filter((t) => t.v < 0).sort((a, b) => a.v - b.v)[0] : null;
+    return {
+      // Being under attack is a tactic, not activity: leave it out so one loose piece doesn't swamp the rest.
+      act: Math.round(mine.filter((x) => x.t > 1 && x.t < 6).reduce((a, x) => a + x.T.filter((t) => t.k !== 'hang').reduce((b, t) => b + t.v, 0), 0) * 10) / 10,
+      king: king ? king.d : 0,
+      kingWhy: kingBad ? kingBad.txt : '',
+      passed: mine.filter((x) => x.t === 1 && x.T.some((t) => t.k === 'pass')).length,
+    };
+  };
+  return { w: side(1), b: side(-1) };
+}

@@ -24,9 +24,11 @@ you miss come back sooner.
   Import to move them between devices;
   those stay in your browser.
 - **Lines, 3 at a time**: each repertoire is split into complete lines,
-  ranked so the ones you're most likely to meet come first (ready-made
-  repertoires use the amount of named Lichess theory behind each opponent
-  reply; your own repertoires use the order of the moves). Training teaches
+  ranked so the ones you're most likely to meet come first: by how often
+  Lichess players near your rating really play each reply
+  (`data/replies.json`, 2 million games, with each line's share of games
+  shown), falling back to the amount of named theory. The Lines page can
+  change the rating band, or turn this off. Training teaches
   three lines at a time until they're memorised, then offers the next three.
   The Lines page lists every line with its status and a Practise button.
 - **Stockfish**: an analysis bar on puzzles (off while solving, on once a
@@ -39,7 +41,11 @@ you miss come back sooner.
   Lichess library), habits (time losses, time trouble, when games are lost,
   results after a loss, best time of day, accuracy), Stockfish puzzles made
   from your own mistakes, and a 7-day plan with tick-boxes and a streak.
-  Refresh re-checks with new games. It uses the last two months when they
+  Update from my recent games (top of the Coach) re-checks chess.com, has
+  Stockfish look for mistakes in games not checked before (ids kept in
+  `coach.scanned`), adds them as puzzles, updates the rating goal and says
+  what changed in the plan; Find my mistakes also skips games already
+  checked. It uses the last two months when they
   hold 40+ games, compares opponents by their rating before each game, and
   only recommends a time control that you score better at.
   My Coach also has a prompt to copy into Claude for a deeper written
@@ -137,7 +143,9 @@ you miss come back sooner.
 - **Thinking games** (Drills, `js/think.js`, data in `data/think.json`):
   What's the threat?, Who's winning? (one position, White or Black; the lead
   gets smaller as you improve, and levels 1–3 use positions where the
-  material count points the right way), Good move or bad move? (bad moves cost 3.5 pawns or more; Show why plays
+  material count points the right way; the last move is shown, about two in
+  three positions aren't won just by a piece about to be taken, and the
+  answer gives up to three reasons plus piece strength badges), Good move or bad move? (bad moves cost 3.5 pawns or more; Show why plays
   Stockfish's line), Blindfold boards, Guess the move (60
   strong Lichess games) and Plan finder. Each has levels: up after 3 right in
   a row, down after 2 wrong. Scores in `drills.<game>`. On phones the

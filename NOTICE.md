@@ -30,6 +30,11 @@ Domain Dedication.
 
 ## Thinking games
 
+`data/replies.json` counts the replies played in 2,000,000 rated blitz and rapid
+games (500,000 each from August, September, October and November 2026) from the
+Lichess game database (https://database.lichess.org/), released under CC0 (public
+domain). It holds move counts only: no player names or game details.
+
 `data/think.json` holds positions from the Lichess puzzle database and 60 games
 between players rated 2400+ from the Lichess game database
 (https://database.lichess.org/), both released under CC0 (public domain). Player

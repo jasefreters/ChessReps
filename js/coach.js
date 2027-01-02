@@ -807,6 +807,36 @@ export function createCoach(ctx) {
     return 'missed a stronger plan';
   }
 
+  // Games Stockfish has already checked for mistakes (ids, newest last), so a scan only looks at new ones.
+  // Before this list was kept: a game that ended before your newest mistake puzzle was made counts as checked.
+  /** The mistake summary with a new scan's counts added (scans only cover games not checked before). */
+  function addStats(keep, add) {
+    if (!keep) return add;
+    const out = { ...keep, kinds: { ...(keep.kinds || {}) }, phases: { ...(keep.phases || {}) } };
+    for (const k of ['total', 'games', 'winning', 'thrown']) out[k] = (out[k] || 0) + (add[k] || 0);
+    for (const part of ['kinds', 'phases']) for (const [k, v] of Object.entries(add[part] || {})) out[part][k] = (out[part][k] || 0) + v;
+    return out;
+  }
+  function markScanned(g) {
+    const c = coach();
+    if (c.scannedBefore === undefined) c.scannedBefore = oldCutoff(); // keep the old rule for older games
+    const id = gameId(g.color, g.moves);
+    c.scanned = [...(c.scanned || []).filter((x) => x !== id), id].slice(-400);
+  }
+  function isScanned(g) {
+    const c = coach();
+    if ((c.scanned || []).includes(gameId(g.color, g.moves))) return true;
+    if ((c.played || []).some((x) => x.gid === gameId(g.color, g.moves))) return true; // added by hand
+    const cut = c.scannedBefore !== undefined ? c.scannedBefore : oldCutoff();
+    return cut > 0 && g.end <= cut;
+  }
+  /** When your newest mistake puzzle was made (0 if none): games before it were checked by an older scan. */
+  function oldCutoff() {
+    const c = coach();
+    const made = getData().myPuzzles.filter((p) => c.mistakesSet && p.setId === c.mistakesSet).map((p) => p.created || 0);
+    return made.length ? Math.max(...made) : 0;
+  }
+
   async function scanMistakes(list, progress) {
     const c = coach();
     const found = [];
@@ -835,6 +865,7 @@ export function createCoach(ctx) {
         evals[i] = await analyse(fens[i], { depth: 12, movetime: 120 });
       }
       if (stopRequested) { stats.games = gi; break; }
+      markScanned(g);
       let best = -Infinity;
       for (let i = start; i < fens.length; i++) if (evals[i] && (i % 2 === 0) === (g.color === 'w')) best = Math.max(best, val(evals[i]));
       if (best >= 300) { stats.winning++; if (g.result !== 'W') stats.thrown++; }
@@ -944,7 +975,7 @@ export function createCoach(ctx) {
         <input id="goal-latest" name="rating" type="number" min="100" max="3500" placeholder="Rating now" required>
         <button class="btn small" type="submit">Update</button>
       </form>
-      <p class="hint">Updates by itself each time you scan your games, or type your rating in.</p>
+      <p class="hint">Updates by itself each time you press Update from my recent games at the top, or type your rating in.</p>
     </section>`;
   }
 
@@ -1646,8 +1677,82 @@ Keep it in plain words and only use figures from my games.`;
     </section>`;
   }
 
-  async function runAnalysis({ username, file, auto = false }) {
+  // ------------------------------------------------------------ update from recent games
+  // One button at the top: fetch your chess.com games, redo the plan, and check only the games it
+  // hasn't seen (newer than the last update, not already added by hand) for mistakes.
+  const UPDATE_MAX = 10; // games checked per update, newest first (about 20 to 40 seconds each)
+  let update = null; // this visit's result, shown at the top: { busy, msg, frac, result, error }
+
+  function updateHtml() {
+    const c = coach();
+    const u = update || {};
+    if (u.busy) return `<div class="card coach-update" id="coach-update"><p class="status-title">Updating from your recent games</p>
+      <p class="hint" role="status">${esc(u.msg || '')}</p><progress max="1" value="${u.frac || 0}"></progress>
+      <p class="row"><button class="btn small ghost" type="button" data-coach="stop-update">Stop and keep what's done</button></p></div>`;
+    const r = u.result;
+    return `<div class="card coach-update" id="coach-update">
+      ${r ? `<div class="status tone-${r.n ? 'good' : 'ask'}"><p class="status-title">${esc(r.title)}</p>${r.lines.map((t) => `<p class="status-text">${esc(t)}</p>`).join('')}
+        ${r.added ? `<p><a class="btn small" href="#puzzles-set-${esc(c.mistakesSet)}">Practise the new puzzles</a></p>` : ''}</div>` : ''}
+      ${u.error ? `<p class="form-msg">${esc(u.error)}</p>` : ''}
+      <div class="row"><button class="btn ${r ? '' : 'primary'}" type="button" data-coach="update">Update from my recent games</button>
+      <span class="hint">Checks your chess.com games not analysed yet, makes puzzles from your mistakes and adjusts your plan.</span></div>
+    </div>`;
+  }
+  function showUpdate() {
+    const el = document.getElementById('coach-update');
+    if (el) el.outerHTML = updateHtml(); else renderReport();
+  }
+
+  async function updateFromRecent() {
     if (busy) return;
+    const c = coach();
+    const before = planInputs();
+    const ratingsBefore = { ...((c.report && c.report.ratings) || {}) };
+    update = { busy: true, msg: 'Fetching your games from chess.com…', frac: 0 };
+    showUpdate();
+    try {
+      await runAnalysis({ username: c.username, quiet: true });
+      const fresh = recentWindow(games || []).list.filter((g) => g.moves && g.moves.length && !isScanned(g));
+      const pick = fresh.slice(0, UPDATE_MAX);
+      let found = [];
+      let added = 0;
+      if (pick.length) {
+        const keep = c.mistakeStats;
+        stopRequested = false;
+        busy = true;
+        found = await scanMistakes(pick, (t, frac) => { update.msg = t.replace('Checking game', 'Checking new game'); update.frac = frac; const el = document.getElementById('coach-update'); if (el) { const m = el.querySelector('[role=status]'); if (m) m.textContent = update.msg; const b = el.querySelector('progress'); if (b) b.value = frac; } });
+        busy = false;
+        c.mistakeStats = addStats(keep, c.mistakeStats); // add this update's counts, rather than replacing them
+        const data = getData();
+        const setId = `mistakes-${c.username.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+        const have = new Map(data.myPuzzles.filter((p) => p.setId === setId).map((p) => [`${p.fen}|${p.line[0]}`, p]));
+        for (const p of found) if (!have.has(`${p.fen}|${p.line[0]}`)) { data.myPuzzles.push(p); added++; }
+        if (added) { c.mistakesSet = setId; enrolMistakes(data); }
+        persist();
+      }
+      const w = pick.filter((g) => g.result === 'W').length;
+      const l = pick.filter((g) => g.result === 'L').length;
+      const d = pick.length - w - l;
+      const lines = [];
+      if (pick.length) {
+        const res = [w && plural(w, 'win'), l && `${l} ${l === 1 ? 'loss' : 'losses'}`, d && plural(d, 'draw')].filter(Boolean).join(', ');
+        lines.push(`${res}. ${found.length ? `Stockfish found ${plural(found.length, 'mistake')}${added ? `: ${plural(added, 'new puzzle')} added to your review` : ''}` : 'Stockfish found no big mistakes'}.`);
+        if (fresh.length > pick.length) lines.push(`Checked the ${pick.length} newest; press again for the other ${fresh.length - pick.length}.`);
+      }
+      const now = coach().report.ratings || {};
+      const moved = Object.entries(now).filter(([k, v]) => ratingsBefore[k] && ratingsBefore[k] !== v).map(([k, v]) => `${k} ${ratingsBefore[k]} → ${v}`);
+      if (moved.length) lines.push(`Ratings: ${moved.join(', ')}.${c.goal ? ' Your rating goal is updated.' : ''}`);
+      lines.push(...planChanges(before, planInputs()).map((t) => t.replace('This game matches', 'Your recent games match')));
+      update = { result: { n: pick.length, added, lines, title: pick.length ? `${plural(pick.length, 'new game')} checked${stopRequested ? ' (stopped early)' : ''}` : 'No new games since your last update' } };
+    } catch (err) {
+      busy = false;
+      update = { error: err.message || "Couldn't reach chess.com. Your plan is unchanged; try again later." };
+    }
+    renderReport();
+  }
+
+  async function runAnalysis({ username, file, auto = false, quiet = false }) {
+    if (busy) return false;
     busy = true;
     const msg = (t) => { const el = document.getElementById('coach-msg'); if (el) el.textContent = t; };
     try {
@@ -1685,9 +1790,11 @@ Keep it in plain words and only use figures from my games.`;
       c.history = c.history.slice(-26);
       persist();
       busy = false;
+      if (quiet) return true;
       renderReport();
     } catch (err) {
       busy = false;
+      if (quiet) throw err;
       if (auto) { toast("Couldn't reach chess.com. Your plan is unchanged; press Refresh with new games later."); return; }
       renderStart(err.message || 'Something went wrong. Try again.');
     }
@@ -1775,6 +1882,7 @@ Keep it in plain words and only use figures from my games.`;
           <p class="meta"><span>Based on ${esc(a.window || 'your recent games')} (${plural(a.games, 'game')})</span><span>${new Date(a.from).toLocaleDateString()} – ${new Date(a.to).toLocaleDateString()}</span><span>Updated ${new Date(rep.at).toLocaleDateString()}</span></p>
         </div>
       </div>
+      ${rep.source === 'chess.com' ? updateHtml() : ''}
       ${aboutHtml(inp, false)}
       ${tabbed('coach', [
         { id: 'today', label: 'Today', html: `${planHtml(plan, false)}${extrasHtml(plan, inp)}` },
@@ -1806,11 +1914,11 @@ Keep it in plain words and only use figures from my games.`;
       <div class="card coach-scan">
         <div class="row">
           <label for="scan-n">Games to check</label>
-          <select id="scan-n" class="scan-n"><option value="recent" selected>Your recent games (last 30, or 30 days)</option><option value="20">20 most recent (quick look)</option><option value="losses">Recent losses</option></select>
+          <select id="scan-n" class="scan-n"><option value="recent" selected>Recent games not checked yet</option><option value="20">The 20 newest not checked yet</option><option value="losses">Recent losses not checked yet</option></select>
           <button class="btn primary" type="button" data-coach="scan">Find my mistakes</button>
           <button class="btn ghost" type="button" data-coach="stop-scan" hidden>Stop and keep results</button>
         </div>
-        <p class="hint">Your recent games show your current habits. A full scan can take 5–10 minutes on a phone; keep this page open (you can stop at any time and keep what's been found).</p>
+        <p class="hint">Only games Stockfish hasn't checked before (from your last 30 games, or 30 days). A long scan can take 5–10 minutes on a phone; keep this page open (you can stop at any time and keep what's been found).</p>
         <progress id="scan-progress" max="1" value="0" hidden></progress>
         ${c.mistakesSet ? `<p><a class="btn" href="#puzzles-set-${esc(c.mistakesSet)}">Practise my mistakes (${getData().myPuzzles.filter((p) => p.setId === c.mistakesSet).length})</a></p>` : ''}
         <p class="form-msg" id="scan-msg" role="status"></p>
@@ -1945,6 +2053,8 @@ Keep it in plain words and only use figures from my games.`;
       return;
     }
     if (act === 'refresh') { runAnalysis({ username: c.username }); return; }
+    if (act === 'update') { updateFromRecent(); return; }
+    if (act === 'stop-update') { stopRequested = true; return; }
     if (act === 'build-rep') {
       el.disabled = true;
       try {
@@ -1968,13 +2078,22 @@ Keep it in plain words and only use figures from my games.`;
         }
         const choice = document.getElementById('scan-n').value;
         const recent = recentWindow(games).list; // the last 30 games or 30 days, whichever is more
-        const pick = choice === 'losses' ? recent.filter((g) => g.result === 'L') : choice === 'recent' ? recent : recent.slice(0, Number(choice));
+        recent.forEach(parseGame);
+        const unseen = recent.filter((g) => g.moves && g.moves.length && !isScanned(g));
+        const pick = choice === 'losses' ? unseen.filter((g) => g.result === 'L') : choice === 'recent' ? unseen : unseen.slice(0, Number(choice));
+        if (!pick.length) {
+          busy = false;
+          el.disabled = false;
+          msg.textContent = `All ${choice === 'losses' ? 'your recent losses' : 'your recent games'} are already checked. Play some more, then come back.`;
+          return;
+        }
         stopRequested = false;
         const bar = document.getElementById('scan-progress');
         const stopBtn = app.querySelector('[data-coach="stop-scan"]');
         if (bar) bar.hidden = false;
         if (stopBtn) stopBtn.hidden = false;
         const t0 = Date.now();
+        const keepStats = c.mistakeStats;
         const found = await scanMistakes(pick, (t, frac) => {
           msg.textContent = t;
           if (bar && frac !== undefined) {
@@ -1983,6 +2102,8 @@ Keep it in plain words and only use figures from my games.`;
             if (left !== null) msg.textContent = `${t} · about ${left < 1 ? 'less than a minute' : plural(left, 'minute')} left`;
           }
         });
+        const scannedNow = c.mistakeStats.games;
+        c.mistakeStats = addStats(keepStats, c.mistakeStats);
         const data = getData();
         const setId = `mistakes-${c.username.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
         const have = new Map(data.myPuzzles.filter((p) => p.setId === setId).map((p) => [`${p.fen}|${p.line[0]}`, p]));
@@ -1997,7 +2118,7 @@ Keep it in plain words and only use figures from my games.`;
         busy = false;
         renderReport();
         const m2 = document.getElementById('scan-msg');
-        if (m2) m2.textContent = `Found ${plural(found.length, 'mistake')} in ${plural(c.mistakeStats.games, 'game')}; ${plural(added, 'new puzzle')} added${added ? ', and they join your review, 5 a day' : ''}.${stopRequested ? ' (Stopped early.)' : ''}`;
+        if (m2) m2.textContent = `Found ${plural(found.length, 'mistake')} in ${plural(scannedNow, 'new game')}; ${plural(added, 'new puzzle')} added${added ? ', and they join your review, 5 a day' : ''}.${stopRequested ? ' (Stopped early.)' : ''}`;
         reveal('coach-mistakes');
       } catch (err) {
         busy = false;

@@ -22,6 +22,7 @@ import { createDrills } from './drills.js';
 import { logActivity } from './activity.js';
 import { play, soundOn, setSound } from './sound.js';
 import { renderLook, wireReasons, fenFromHash, plainReasons, lookHref } from './look.js';
+import { loadReplies, repliesLoaded, applyBand, bandFor, myRating, lichessFromChessCom, BANDS } from './replies.js';
 
 const app = document.getElementById('app');
 const toastEl = document.getElementById('toast');
@@ -60,7 +61,7 @@ const REPLY_DELAY = 150;
 /** The ring in the top bar: today's plan, filling as tasks are done, gold when they all are. */
 function updateRing() {
   const el = document.getElementById('goal-ring');
-  if (!el || typeof coachView === 'undefined') return;
+  if (!el || typeof coachView === 'undefined' || !data.coach) return;
   let p = null;
   try { p = coachView.todayProgress(); } catch { p = null; }
   if (!p || !p.total) { el.hidden = true; return; }
@@ -81,7 +82,7 @@ function updateRing() {
 // page opens, what's already done is noted without a celebration.
 let doneSeen = null;
 function checkTasksDone() {
-  if (typeof coachView === 'undefined') return;
+  if (typeof coachView === 'undefined' || !data.coach) return; // no Coach yet: nothing to tick (and don't make one)
   let tasks = null;
   try { tasks = coachView.todayTasks(); } catch { tasks = null; }
   if (!tasks || !tasks.length) return;
@@ -852,6 +853,7 @@ function renderLines(id) {
       <h1 class="panel-title">${esc(rep.name)}</h1>
       <p class="meta"><span>${plural(batch.all.length, 'line')}</span><span>${memorised} memorised</span></p>
       <p class="hint">Most likely lines first. Training teaches ${BATCH} at a time; practise any line whenever you like.</p>
+      ${replyBandHtml()}
     </div>
     <div class="row">
       <button class="btn primary" type="button" data-act="train" data-id="${rep.id}" ${targets.size ? '' : 'disabled'}>${batch.newKeys.size ? `Learn the next ${plural(batch.active.length, 'line')}` : 'Train'}</button>
@@ -870,7 +872,7 @@ function renderLines(id) {
       <li class="line-item">
         <span class="line-no">${i + 1}</span>
         <div class="line-main">
-          <p class="line-name">${esc(name || `Line ${i + 1}`)} <span class="chip chip-${st}">${st === 'active' ? 'Learning now' : label[st]}</span></p>
+          <p class="line-name">${esc(name || `Line ${i + 1}`)} <span class="chip chip-${st}">${st === 'active' ? 'Learning now' : label[st]}</span>${l.meet != null ? ` <span class="line-meet" title="Share of Lichess games at this level that follow this line">${meetText(l.meet)}</span>` : ''}</p>
           <p class="line-moves">${esc(numbered(l.moves.join(' ')))}</p>
         </div>
         <a class="btn small" href="#practise-${rep.id}-${i}">Practise</a>
@@ -878,6 +880,22 @@ function renderLines(id) {
     }).join('')}</ol>` : '<p class="empty">No lines yet. Add moves in the editor.</p>'}
   </section>`;
 }
+
+/** Which players' replies set the order: a short line with a choice. */
+function replyBandHtml() {
+  if (!repliesLoaded()) return '';
+  const set = data.settings.replyBand ?? 'auto';
+  const auto = bandFor({ ...data, settings: { ...data.settings, replyBand: 'auto' } });
+  const r = myRating(data);
+  const opts = BANDS.map((b) => `<option value="${b.id}" ${String(set) === String(b.id) ? 'selected' : ''}>${b.name}</option>`).join('');
+  return `<p class="reply-band hint"><label for="reply-band">Order by what Lichess players rated</label>
+    <select id="reply-band">
+      <option value="auto" ${set === 'auto' ? 'selected' : ''}>${BANDS[auto].name} (${r ? 'your level' : 'a guess'})</option>${opts}
+      <option value="off" ${set === 'off' ? 'selected' : ''}>any rating: theory order</option>
+    </select> play.
+    ${set === 'auto' ? (r ? `Your chess.com ${r} is about ${lichessFromChessCom(r)} on Lichess.` : 'Add your chess.com name in My Coach to set this for you.') : ''}</p>`;
+}
+const meetText = (m) => (m >= 0.095 ? `${Math.round(m * 100)}% of games` : m >= 0.01 ? `${(m * 100).toFixed(1)}% of games` : 'under 1% of games');
 
 // ---------------------------------------------------------------- training
 
@@ -1739,6 +1757,13 @@ app.addEventListener('submit', (e) => {
 
 app.addEventListener('change', async (e) => {
   const el = e.target;
+  if (el.id === 'reply-band') {
+    data.settings.replyBand = el.value;
+    persist();
+    applyBand(bandFor(data));
+    route();
+    return;
+  }
   if (el.id === 'rep-name' && editor) {
     const name = el.value.trim();
     if (name) {
@@ -1886,7 +1911,14 @@ wireReasons();
 window.addEventListener('hashchange', route);
 window.addEventListener('hashchange', () => setTimeout(() => { updateRing(); updateQuick(); }, 0));
 persist();
-route();
-updateRing();
-checkTasksDone();
-updateQuick();
+// Reply statistics set the order of repertoire lines, so load them (same site, small) before the
+// first page; after a second and a half, start anyway with the old order.
+const replies = loadReplies();
+Promise.race([replies, new Promise((r) => setTimeout(r, 1500))]).then(() => {
+  applyBand(bandFor(data));
+  route();
+  updateRing();
+  updateQuick();
+  replies.then(() => applyBand(bandFor(data))); // if it came late: from the next page on
+});
+checkTasksDone(); // as before: at load, not after the first page
