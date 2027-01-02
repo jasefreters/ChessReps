@@ -896,7 +896,7 @@ export function createTactics(ctx) {
           <p class="status-text">${esc(s.status.text)}</p>
           ${s.done && s.why && !s.free ? `<p class="status-why">${esc(s.why)}</p>` : ''}
           ${s.done && !s.free && s.p && s.p.fen ? (s.p.gameMove
-            ? `<p class="ps-look"><button class="btn small ghost" type="button" data-tac="game-replay">How your game went on →</button> <a class="btn small ghost" href="${lookHref(solverFen(s.p))}">Top 3 moves →</a></p>`
+            ? `<p class="ps-look dock-links"><button class="btn small" type="button" data-tac="game-replay">▶ Replay your game</button> <a class="btn small" href="${lookHref(solverFen(s.p))}">Top 3 moves</a></p>`
             : lookLink(solverFen(s.p), 'Piece strength and the top 3 moves')) : ''}
           ${s.done && s.p.gameMove ? `<p class="dock-game">In your game: <strong>${esc(gameErrorText(s.p.gameMove))}</strong></p>` : ''}
           ${s.done && weaknessOf(s.p) && !s.p.gameMove ? `<p class="dock-weakness">Weakness: <strong>${esc(weaknessOf(s.p).name)}</strong></p>` : ''}

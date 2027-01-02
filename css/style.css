@@ -1459,3 +1459,4 @@ dialog.summary .row { margin-top: 14px; }
 
 .ps-summary { margin: 0 0 8px; font-size: 0.92rem; }
 .evalbar.replaying { visibility: hidden; }
+.dock-links { display: flex; gap: 8px; flex-wrap: wrap; } .dock-links .btn { min-height: 36px; }
