@@ -1477,3 +1477,13 @@ dialog.summary .row { margin-top: 14px; }
 .tk-scan-flash { margin: 0; min-height: 1.4em; font-weight: 600; }
 .tk-scan-flash.ok { color: var(--good, #2c7a47); }
 .tk-scan-flash.no { color: var(--bad, #b13a31); }
+.qb-short { display: none; }
+@media (max-width: 640px) {
+  /* One line on a phone: the time, the step (cut short), Next and End. */
+  .quick-bar { flex-wrap: nowrap; gap: 8px; padding: 6px 12px; }
+  .qb-time { flex: none; }
+  .qb-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .quick-bar .btn { flex: none; }
+  .qb-long { display: none; }
+  .qb-short { display: inline; }
+}

@@ -296,7 +296,7 @@ function updateQuick() {
   bar.hidden = false;
   bar.classList.toggle('over', !left);
   const html = left
-    ? `<span class="qb-time"><span aria-hidden="true">⏱</span> ${mm}:${ss}</span><span class="qb-text">${esc(q.title || '5-minute session')} · ${esc(q.steps[q.i].text)}</span>${next ? `<button class="btn small" type="button" data-act="quick-next">Next: ${esc(next.text)}</button>` : ''}<button class="btn small ghost" type="button" data-act="quick-end">End</button>`
+    ? `<span class="qb-time"><span aria-hidden="true">⏱</span> ${mm}:${ss}</span><span class="qb-text">${esc(q.title || '5-minute session')} · ${esc(q.steps[q.i].text)}</span>${next ? `<button class="btn small qb-next" type="button" data-act="quick-next" aria-label="Next: ${esc(next.text)}" title="Next: ${esc(next.text)}">Next<span class="qb-long">: ${esc(next.text)}</span><span class="qb-short" aria-hidden="true"> →</span></button>` : ''}<button class="btn small ghost" type="button" data-act="quick-end">End</button>`
     : q.title === 'Warm-up'
       ? `<span class="qb-time">✓ Warmed up</span><span class="qb-text">Good luck in your game.</span><a class="btn small primary" href="https://www.chess.com/play/online" target="_blank" rel="noopener" data-act="quick-end">Play on chess.com</a>`
       : `<span class="qb-time">✓ 5 minutes done</span><span class="qb-text">Finish the one you're on, then you're done.</span><button class="btn small primary" type="button" data-act="quick-end">Done</button>`;
