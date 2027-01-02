@@ -67,8 +67,14 @@ you miss come back sooner.
   first-try solve and easier after a miss. Every 10 puzzles there's a short
   summary, and on a computer Enter or → goes to the next puzzle, H gives a
   hint and R retries. Puzzles made from your own games join the review, 5 a
-  day. "Think first" (off by default) asks you to tick off checks, captures
-  and threats before each first move.
+  day. "Thinking routine" (off by default) checks three things before each
+  first move: tap your piece that's in danger (or "Nothing"), then say how
+  many checks and how many captures you have. Each answer is marked and the
+  moves are drawn on the board.
+- **Woodpecker** (Tactics tab, `#puzzles-wp-<theme>`): the same 20 puzzles
+  on one theme, a little below your level, cycle after cycle. Each cycle is
+  timed (at most 5 minutes a puzzle counts) and the aim is all first try in
+  half the time of the last. Saved as `woodpecker` in `book-moves:v1`.
 - **Endgame basics** (Drills): 11 textbook wins against full-strength
   Stockfish, each checked as a win: mate with queen, rook or two rooks,
   king and pawn endings and the Lucena, with the plan for each.

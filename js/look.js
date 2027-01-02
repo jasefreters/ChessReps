@@ -286,7 +286,7 @@ function material(fen) {
 }
 
 /** What the other side threatens to win if it were their move: [{ from, to, san, captured, gain }], biggest first. */
-function threatsTo(fen, Chess) {
+export function threatsTo(fen, Chess) {
   const f = fen.split(' ');
   f[1] = f[1] === 'w' ? 'b' : 'w';
   f[3] = '-';

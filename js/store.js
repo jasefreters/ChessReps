@@ -40,6 +40,7 @@ export function normalize(d) {
     ...(d.milestones && typeof d.milestones === 'object' ? { milestones: d.milestones } : {}), // milestones earned, with the day
     ...(d.league && typeof d.league === 'object' ? { league: d.league } : {}), // mates league: your nickname and your mates' codes
     ...(d.bests && typeof d.bests === 'object' ? { bests: d.bests } : {}), // personal bests: { id: [value, day first beaten] }
+    ...(d.woodpecker && typeof d.woodpecker === 'object' ? { woodpecker: d.woodpecker } : {}), // Woodpecker cycles: { theme: { ids, cycles, cur } }
     repertoires,
   };
 }
@@ -157,6 +158,12 @@ export function mergeData(here, there) {
   }
   if (here.puzzleReview || there.puzzleReview) out.puzzleReview = { ...(there.puzzleReview || {}), ...(here.puzzleReview || {}) };
   if (here.puzzleTargets || there.puzzleTargets) out.puzzleTargets = { ...(there.puzzleTargets || {}), ...(here.puzzleTargets || {}) };
+  // Woodpecker: per theme, keep whichever copy has got further.
+  if (here.woodpecker || there.woodpecker) {
+    const far = (w) => (w && Array.isArray(w.cycles) ? w.cycles.length * 1000 : 0) + (w && w.cur && w.cur.done ? Object.keys(w.cur.done).length : 0);
+    out.woodpecker = { ...(there.woodpecker || {}) };
+    for (const [k, w] of Object.entries(here.woodpecker || {})) if (far(w) >= far(out.woodpecker[k])) out.woodpecker[k] = w;
+  }
   // Days: what was done, and the yearly summary.
   if (here.activity || there.activity) {
     out.activity = { ...(here.activity || {}) };

@@ -4,7 +4,7 @@ import { tabbed } from './tabs.js';
 // own puzzles. Your own puzzles stay in this browser; they aren't published.
 
 import { ownPuzzles } from './ownpuzzles.js';
-import { lookLink, lookHref } from './look.js';
+import { lookLink, lookHref, threatsTo } from './look.js';
 import { fillGameLines, numbered } from './gameline.js';
 import { dailyDone } from './think.js';
 import { Chess } from './chesslib.js';
@@ -187,6 +187,7 @@ export function createTactics(ctx) {
       ${tabbed('tactics', [
         { id: 'levels', label: 'Levels', html: '<ul class="rep-list" id="tac-sets"><li class="empty">Loading puzzles…</li></ul><div id="tac-after"></div>' },
         { id: 'themes', label: 'Themes', html: '<div id="tac-themes"><p class="loading">Loading puzzles…</p></div>' },
+        { id: 'woodpecker', label: 'Woodpecker', html: '<div id="tac-wp"><p class="loading">Loading puzzles…</p></div>' },
         { id: 'mine', label: `My puzzles${mine.length ? ` (${mine.length})` : ''}`, html: `
       <div class="section-head">
         <p class="hint">Puzzles you add are saved in this browser only and aren't published on the site, so this is the place for puzzles from your own books. They're included in your backup file.</p>
@@ -244,6 +245,7 @@ export function createTactics(ctx) {
         const pr = progressFor(ps.map((p) => p.id));
         return `<li><a class="theme-card" href="#puzzles-theme-${id}"><strong>${esc(w.name)}</strong><span class="hint">${plural(ps.length, 'puzzle')} · ${pr.solved} solved</span></a></li>`;
       }).join('')}</ul>`;
+      document.getElementById('tac-wp').innerHTML = woodpeckerHtml(all);
     } catch {
       if (document.getElementById('tac-sets') === list) {
         list.innerHTML = "<li class=\"empty\">The puzzles couldn't be loaded. Check your connection and reload the page.</li>";
@@ -284,6 +286,21 @@ export function createTactics(ctx) {
       name = `Your puzzles · ${w ? w.name : th}`;
       blurb = 'From the puzzles you uploaded, unsolved ones first.';
       if (!puzzles.length) { toast("You haven't uploaded any puzzles on this theme."); return go('tactics'); }
+    } else if (/^wp-[a-z]+$/.test(setId)) {
+      // Woodpecker: the same 20 puzzles on one theme, again and again, faster each cycle.
+      app.innerHTML = '<p class="loading">Loading puzzles…</p>';
+      let sets;
+      try { sets = await loadSets(); } catch { app.innerHTML = "<p class=\"empty\">The puzzles couldn't be loaded. Check your connection and reload the page.</p>"; return; }
+      if (location.hash !== hash) return;
+      const th = setId.slice(3);
+      const wp = woodpeckerSet(th, sets);
+      if (!wp) { toast('There are no puzzles on that theme.'); return go('tactics'); }
+      const byId = new Map(mixed(sets).map((p) => [p.id, p]));
+      const ps = wp.ids.map((id) => byId.get(id)).filter(Boolean);
+      puzzles = ps.map((p, i) => fromLichess(p, i, ps.length));
+      const w = WEAKNESSES[th];
+      name = `Woodpecker · ${w ? w.name : th}`;
+      blurb = '';
     } else if (setId === 'mine' || setId.startsWith('set-')) {
       const sid = setId === 'mine' ? null : setId.slice(4);
       const mine = getData().myPuzzles.filter((p) => !sid || p.setId === sid);
@@ -334,15 +351,28 @@ export function createTactics(ctx) {
       canMove: (c) => Boolean(s && s.awaiting && c === s.userColor && !thinkLocked()),
       onMove: playerMove,
     });
+    // The thinking routine's first step is a tap on the board: the piece in danger.
+    const tapOrMove = board.onDown.bind(board);
+    board.onDown = (e) => {
+      if (thinkLocked() && s.think.step === 'threat' && !s.think.answered) {
+        const sq = board.squareFromEvent(e);
+        const pc = sq && s.chess.get(sq);
+        if (pc && pc.color === s.userColor) { e.preventDefault(); routineAnswer(sq); }
+        return;
+      }
+      tapOrMove(e);
+    };
     const prog = getData().puzzleProgress;
-    const firstOpen = puzzles.findIndex((p) => !prog[p.id]);
+    const wpTheme = /^wp-([a-z]+)$/.exec(setId);
+    const wpCur = wpTheme && getData().woodpecker[wpTheme[1]].cur;
+    const firstOpen = wpCur ? Math.max(0, puzzles.findIndex((p) => !wpCur.done[p.id])) : puzzles.findIndex((p) => !prog[p.id]);
     // Level and theme sets adjust to you: a little harder after a first-try solve, easier after a miss.
     const adaptive = /^(l\d|theme-)/.test(setId) && puzzles.every((p) => Number(p.rating));
     const ratings = puzzles.map((p) => Number(p.rating));
     const saved = (getData().puzzleTargets || {})[setId];
     s = {
       kind: 'player', setId, name, blurb, puzzles, i: firstOpen < 0 ? 0 : firstOpen, timer: null, engineUser: false, engineOn: false,
-      adaptive, lo: Math.min(...ratings), hi: Math.max(...ratings), history: [],
+      adaptive, wp: wpTheme ? wpTheme[1] : null, lo: Math.min(...ratings), hi: Math.max(...ratings), history: [],
       sess: { n: 0, clean: 0, run: 0, best: 0, missed: {}, back: 0 },
     };
     if (adaptive) {
@@ -359,7 +389,8 @@ export function createTactics(ctx) {
       p, chess: new Chess(p.fen), idx: 0, mistakes: 0, hinted: false, hintShown: false, gameShown: false, replay: null, shown: false,
       done: false, awaiting: false, played: [], lastMove: null, confirmRemove: false,
       engineOn: s.engineUser, evalFen: null, free: false, thinking: false,
-      think: getData().settings.thinkFirst ? { checks: false, captures: false, threats: false } : null,
+      think: getData().settings.thinkFirst ? newRoutine() : null,
+      started: Date.now(),
     });
     showEvalBar();
     s.userColor = p.lead ? (s.chess.turn() === 'w' ? 'b' : 'w') : s.chess.turn();
@@ -467,6 +498,7 @@ export function createTactics(ctx) {
     }
     const title = { clean: 'Solved first try', helped: 'Solved', shown: 'Solution' }[result];
     setStatus(title, solutionText(s.p), result === 'shown' ? 'done' : 'good');
+    if (s.wp) { if (woodpeckerSolved(result)) return; }
     if (ss.n % 10 === 0) { const me = s; setTimeout(() => { if (s === me && s.done) showSummary(); }, 900); }
   }
 
@@ -495,7 +527,9 @@ export function createTactics(ctx) {
   function goNext() {
     s.again = false;
     s.history.push(s.i);
-    s.i = s.adaptive && s.done ? closestOpen(s.i) : (s.i + 1) % s.puzzles.length;
+    const w = s.wp && getData().woodpecker[s.wp];
+    const open = w ? s.puzzles.map((_, k) => (s.i + 1 + k) % s.puzzles.length).find((k) => !w.cur.done[s.puzzles[k].id]) : undefined;
+    s.i = open !== undefined ? open : s.adaptive && s.done ? closestOpen(s.i) : (s.i + 1) % s.puzzles.length;
     startPuzzle();
   }
 
@@ -775,17 +809,145 @@ export function createTactics(ctx) {
   }
 
   // Think first: before the first move, tick off checks, captures and threats (both sides). Off by default.
-  const THINK = [['checks', 'Checks'], ['captures', 'Captures'], ['threats', 'Threats']];
+  // ------------------------------------------------------------ thinking routine
+  // Before the first move: their threats (tap the piece in danger), then how many checks and
+  // captures you have. Each answer is checked, so it's a habit you practise, not a box you tick.
+  const newRoutine = () => ({ step: 'threat', answered: false, pick: null });
   function thinkLocked() {
     return Boolean(s && s.think && s.awaiting && s.idx === 0 && !s.done && !s.free);
   }
-  function thinkTick(k) {
+  function routineFacts() {
+    if (!s.rf || s.rf.fen !== s.chess.fen()) {
+      const moves = s.chess.moves({ verbose: true });
+      s.rf = {
+        fen: s.chess.fen(),
+        threats: s.chess.inCheck() ? [] : threatsTo(s.chess.fen(), Chess),
+        checks: moves.filter((m) => /[+#]/.test(m.san)),
+        captures: moves.filter((m) => m.captured),
+      };
+    }
+    return s.rf;
+  }
+  const countLabel = (n) => (n >= 3 ? '3 or more' : String(n));
+  function routineAnswer(v) {
+    if (!thinkLocked() || s.think.answered) return;
+    const f = routineFacts();
+    const t = s.think;
+    t.pick = v;
+    t.answered = true;
+    if (t.step === 'threat') {
+      const hit = f.threats.find((x) => x.to === v);
+      t.ok = v === 'none' ? !f.threats.length : Boolean(hit);
+      board.setArrows(f.threats.slice(0, 3).map((x) => ({ from: x.from, to: x.to, kind: 'answer' })));
+    } else {
+      const list = t.step === 'checks' ? f.checks : f.captures;
+      t.ok = Math.min(3, list.length) === Number(v);
+      board.setArrows(list.slice(0, 6).map((m) => ({ from: m.from, to: m.to, kind: t.step === 'checks' ? 'main' : 'alt' })));
+    }
+    if (t.ok) play('success');
+    renderPanel();
+  }
+  function routineNext() {
     if (!thinkLocked()) return;
-    s.think[k] = !s.think[k];
-    if (THINK.every(([x]) => s.think[x])) {
-      s.think = null;
-      setStatus(`${colorName(s.userColor)} to move`, 'Checked. Now make your move.', 'ask');
-    } else renderPanel();
+    board.setArrows([]);
+    const next = { threat: 'checks', checks: 'captures' }[s.think.step];
+    if (next) { s.think = { step: next, answered: false, pick: null }; renderPanel(); return; }
+    s.think = null;
+    setStatus(`${colorName(s.userColor)} to move`, "Pick your move. Before you play it, ask what their best reply is.", 'ask');
+  }
+  function routineHtml(count) {
+    const t = s.think;
+    const f = routineFacts();
+    const opp = colorName(s.userColor === 'w' ? 'b' : 'w');
+    const step = { threat: 1, checks: 2, captures: 3 }[t.step];
+    const head = (title, text, tone = 'ask') => `<div class="status tone-${tone}"><p class="status-title">${title}<span class="dock-count">Step ${step} of 3 · ${count}</span></p>${text ? `<p class="status-text">${text}</p>` : ''}</div>`;
+    const btn = (v, label, cls = '') => `<button class="btn ${cls}" type="button" data-tac="rt" data-v="${v}">${label}</button>`;
+    const next = `<div class="row dock-actions"><button class="btn primary" type="button" data-tac="rt-next">${step < 3 ? 'Next →' : 'Now find the move →'}</button></div>`;
+    if (t.step === 'threat') {
+      if (!t.answered) return head(`What is ${opp} threatening?`, "Tap the piece of yours that's in danger.") + `<div class="row dock-actions">${btn('none', 'Nothing is in danger')}</div>`;
+      const d = f.threats;
+      const say = d.length ? `${opp} threatens ${esc(d[0].san)}, winning the ${PNAME[d[0].captured]} on ${d[0].to}${d.length > 1 ? `. Also: ${d.slice(1, 3).map((x) => esc(x.san)).join(', ')}` : ''}.` : `${opp} can't win anything right now.`;
+      return head(t.ok ? (d.length ? 'Spotted it' : 'Right: nothing is in danger') : (d.length ? 'Not quite' : 'Nothing is in danger'), say, t.ok ? 'good' : 'bad') + next;
+    }
+    const list = t.step === 'checks' ? f.checks : f.captures;
+    const word = t.step === 'checks' ? 'checks' : 'captures';
+    if (!t.answered) return head(`How many ${word} do you have?`, t.step === 'checks' ? 'Count every move that gives check, even ones that look silly.' : 'Count every move that takes something, even ones that look silly.')
+      + `<div class="row dock-actions">${[0, 1, 2, 3].map((n) => btn(n, countLabel(n))).join('')}</div>`;
+    const sans = list.map((m) => m.san);
+    const say = list.length ? `${list.length === 1 ? 'One' : list.length}: ${esc(sans.slice(0, 6).join(', '))}${sans.length > 6 ? '…' : ''}.` : `None here.`;
+    return head(t.ok ? 'Right' : `It's ${countLabel(list.length)}`, say, t.ok ? 'good' : 'bad') + next;
+  }
+  const PNAME = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+
+  // ------------------------------------------------------------ Woodpecker cycles
+  // Pick a theme: the same 20 puzzles come back cycle after cycle. The aim is to solve them all
+  // first try in half the time of the cycle before, until the pattern is automatic.
+  const WP_SIZE = 20;
+  const WP_CAP = 5 * 60 * 1000; // a puzzle left open counts for 5 minutes at most
+
+  /** The saved Woodpecker set for a theme, made on first use from puzzles near your level. */
+  function woodpeckerSet(th, sets) {
+    const data = getData();
+    data.woodpecker ||= {};
+    if (data.woodpecker[th]) return data.woodpecker[th];
+    const ps = mixed(sets).filter((p) => p.weakness === th && Number(p.rating));
+    if (!ps.length) return null;
+    const targets = Object.values(data.puzzleTargets || {}).map(Number).filter(Boolean);
+    const level = targets.length ? targets.reduce((a, b) => a + b, 0) / targets.length : 1100;
+    // A little below your level: the point is speed and recognition, not struggle.
+    const aim = level - 150;
+    const picked = [...ps].sort((a, b) => Math.abs(a.rating - aim) - Math.abs(b.rating - aim)).slice(0, WP_SIZE).sort((a, b) => a.rating - b.rating);
+    data.woodpecker[th] = { ids: picked.map((p) => p.id), made: Date.now(), cycles: [], cur: { done: {}, ms: 0, clean: 0 } };
+    persist();
+    return data.woodpecker[th];
+  }
+  const mins = (ms) => { const t = Math.round(ms / 1000); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+  function wpGoal(w) {
+    const last = w.cycles[w.cycles.length - 1];
+    return last ? Math.max(last.ms / 2, w.ids.length * 10000) : null; // half the last cycle, but not under 10 seconds a puzzle
+  }
+  /** Count a solve towards the cycle. Returns true when it finished the cycle (and showed the result). */
+  function woodpeckerSolved(result) {
+    const data = getData();
+    const w = data.woodpecker && data.woodpecker[s.wp];
+    if (!w || s.again || w.cur.done[s.p.id]) return false;
+    w.cur.done[s.p.id] = result;
+    w.cur.ms += Math.min(WP_CAP, Date.now() - s.started);
+    if (result === 'clean') w.cur.clean++;
+    if (Object.keys(w.cur.done).length < w.ids.length) { persist(); renderPanel(); return false; }
+    const prev = w.cycles[w.cycles.length - 1];
+    const goal = wpGoal(w);
+    w.cycles.push({ ms: w.cur.ms, clean: w.cur.clean, n: w.ids.length, at: Date.now() });
+    const c = w.cycles[w.cycles.length - 1];
+    w.cur = { done: {}, ms: 0, clean: 0 };
+    persist();
+    play('success');
+    const n = w.cycles.length;
+    const beat = goal && c.ms <= goal;
+    setStatus(`Cycle ${n} done in ${mins(c.ms)}`,
+      `${c.clean} of ${c.n} first try${prev ? `. Cycle ${n - 1} took ${mins(prev.ms)}${beat ? ': you halved it' : ''}` : ''}. Next cycle: aim for ${mins(wpGoal(w))}, all first try. A day's rest between cycles helps it stick.`, 'good');
+    renderPanel();
+    return true;
+  }
+  function wpMeta() {
+    const w = getData().woodpecker && getData().woodpecker[s.wp];
+    if (!w) return '';
+    const done = Object.keys(w.cur.done).length;
+    const goal = wpGoal(w);
+    return `<span>Cycle ${w.cycles.length + 1} · ${done} of ${w.ids.length}</span><span>${mins(w.cur.ms)} so far${goal ? ` · aim ${mins(goal)}` : ''}</span>`;
+  }
+  function woodpeckerHtml(all) {
+    const wps = getData().woodpecker || {};
+    return `
+      <p class="hint">The Woodpecker method: the same 20 puzzles on one theme, solved again and again. Each cycle, aim for all first try in half the time, until you see the pattern at a glance. Puzzles are a little below your level on purpose.</p>
+      <ul class="theme-grid">${Object.entries(WEAKNESSES).map(([id, w]) => {
+        if (!all.some((p) => p.weakness === id)) return '';
+        const wp = wps[id];
+        const last = wp && wp.cycles[wp.cycles.length - 1];
+        const done = wp ? Object.keys(wp.cur.done).length : 0;
+        const line = !wp ? 'Not started' : `Cycle ${wp.cycles.length + 1}${done ? ` · ${done} of ${wp.ids.length}` : ''}${last ? ` · last ${mins(last.ms)}, ${last.clean}/${last.n} first try` : ''}`;
+        return `<li><a class="theme-card" href="#puzzles-wp-${id}"><strong>${esc(w.name)}</strong><span class="hint">${line}</span></a></li>`;
+      }).join('')}</ul>`;
   }
 
   /** Today's Coach goal for this set, if the plan has one: { have, need }. */
@@ -905,17 +1067,12 @@ export function createTactics(ctx) {
       <div class="panel-head">
         <p class="eyebrow">${esc(s.name)}</p>
         <h2 class="panel-title">${esc(s.p.title)}</h2>
-        <p class="meta"><span>${esc(s.p.meta)}</span><span>${pr.solved} of ${n} solved</span></p>
+        <p class="meta">${s.wp ? wpMeta() : `<span>${esc(s.p.meta)}</span><span>${pr.solved} of ${n} solved</span>`}</p>
         ${badge}
       </div>
       ${s.blurb ? `<p class="hint">${esc(s.blurb)}</p>` : ''}
       <div class="dock">
-        ${s.replay ? replayDock() : thinkLocked() ? `<div class="status tone-ask">
-          <p class="status-title">Think first<span class="dock-count">${s.p.rating ? `Rated ${esc(s.p.rating)} · ` : ''}${s.i + 1}/${n}</span></p>
-          <p class="status-text">Look for every check, capture and threat, for both sides. Tap each once you've looked.</p>
-        </div>
-        <div class="row dock-actions think-row">${THINK.map(([k, label]) => `<button class="btn ${s.think[k] ? 'primary' : ''}" type="button" data-tac="think" data-k="${k}" aria-pressed="${s.think[k]}">${s.think[k] ? '✓ ' : ''}${label}</button>`).join('')}</div>
-        ` : `<div class="status tone-${s.status.tone}">
+        ${s.replay ? replayDock() : thinkLocked() ? routineHtml(`${s.i + 1}/${n}`) : `<div class="status tone-${s.status.tone}">
           <p class="status-title">${esc(s.status.title)}<span class="dock-count">${s.p.rating ? `Rated ${esc(s.p.rating)} · ` : ''}${s.i + 1}/${n}</span></p>
           <p class="status-text">${esc(s.status.text)}</p>
           ${s.done && s.why && !s.free ? `<p class="status-why">${esc(s.why)}</p>` : ''}
@@ -940,7 +1097,7 @@ export function createTactics(ctx) {
       <div class="row">
         <button class="btn ghost" type="button" data-tac="prev" ${n > 1 ? '' : 'disabled'}>← Previous puzzle</button>
         <button class="btn ${s.engineOn ? '' : 'ghost'}" type="button" data-tac="engine" aria-pressed="${s.engineOn}">Engine: ${s.engineOn ? 'on' : 'off'}</button>
-        <button class="btn ${getData().settings.thinkFirst ? '' : 'ghost'}" type="button" data-tac="think-mode" aria-pressed="${Boolean(getData().settings.thinkFirst)}" title="Before your first move, tick off checks, captures and threats">Think first: ${getData().settings.thinkFirst ? 'on' : 'off'}</button>
+        <button class="btn ${getData().settings.thinkFirst ? '' : 'ghost'}" type="button" data-tac="think-mode" aria-pressed="${Boolean(getData().settings.thinkFirst)}" title="Before your first move: their threats, your checks, your captures">Thinking routine: ${getData().settings.thinkFirst ? 'on' : 'off'}</button>
         ${String(s.p.id).startsWith('my-') ? `<button class="btn ${s.confirmRemove ? 'danger' : 'ghost'}" type="button" data-tac="remove-mine">${s.confirmRemove ? 'Confirm: remove this puzzle' : 'Remove this puzzle'}</button>` : ''}
       </div>
       ${s.done && weaknessOf(s.p) ? `
@@ -1511,14 +1668,16 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
     retry: () => { s.again = true; startPuzzle(); },
     next: () => goNext(),
     prev: () => goPrev(),
-    think: (el) => thinkTick(el.dataset.k),
+    rt: (el) => routineAnswer(el.dataset.v),
+    'rt-next': () => routineNext(),
     'think-mode': () => {
       const st = getData().settings;
       st.thinkFirst = !st.thinkFirst;
       persist();
       // Applies straight away if you haven't moved yet, otherwise from the next puzzle.
-      if (s.idx === 0 && !s.done && !s.free) s.think = st.thinkFirst ? { checks: false, captures: false, threats: false } : null;
-      toast(st.thinkFirst ? 'Think first is on: tick off checks, captures and threats before each first move.' : 'Think first is off.');
+      if (s.idx === 0 && !s.done && !s.free) s.think = st.thinkFirst ? newRoutine() : null;
+      if (!s.think) board.setArrows([]);
+      toast(st.thinkFirst ? 'Thinking routine is on: their threats, your checks and your captures before each first move.' : 'Thinking routine is off.');
       renderPanel();
     },
     'sum-close': (el) => { const d = el.closest('dialog'); if (d) d.close(); },
