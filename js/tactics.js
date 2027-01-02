@@ -4,7 +4,8 @@ import { tabbed } from './tabs.js';
 // own puzzles. Your own puzzles stay in this browser; they aren't published.
 
 import { ownPuzzles } from './ownpuzzles.js';
-import { lookLink } from './look.js';
+import { lookLink, lookHref } from './look.js';
+import { fillGameLines, numbered } from './gameline.js';
 import { dailyDone } from './think.js';
 import { Chess } from './chesslib.js';
 import { Board } from './board.js';
@@ -86,7 +87,7 @@ function fromMine(p, i, n) {
   return {
     id: p.id, title: p.title || `Puzzle ${i + 1}`, fen: p.fen, lead: null, line: p.line,
     weakness: p.weakness || null, pattern: p.pattern || '', last: p.last || null, rating: p.elo || '',
-    gameMove: gameMoveOf(p),
+    gameMove: gameMoveOf(p), setId: p.setId || null,
     meta: `${p.played ? `Played ${new Date(p.played).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} · ` : ''}${p.elo ? `Rated ${p.elo} · ` : ''}${i + 1} of ${n}`,
   };
 }
@@ -355,7 +356,7 @@ export function createTactics(ctx) {
     clearTimeout(s.timer);
     const p = s.puzzles[s.i];
     Object.assign(s, {
-      p, chess: new Chess(p.fen), idx: 0, mistakes: 0, hinted: false, hintShown: false, gameShown: false, shown: false,
+      p, chess: new Chess(p.fen), idx: 0, mistakes: 0, hinted: false, hintShown: false, gameShown: false, replay: null, shown: false,
       done: false, awaiting: false, played: [], lastMove: null, confirmRemove: false,
       engineOn: s.engineUser, evalFen: null, free: false, thinking: false,
       think: getData().settings.thinkFirst ? { checks: false, captures: false, threats: false } : null,
@@ -589,7 +590,8 @@ export function createTactics(ctx) {
   }
 
   function evalSoon() {
-    if (!s || s.kind !== 'player' || !s.engineOn || s.thinking) return;
+    document.getElementById('evalbar')?.classList.toggle('replaying', Boolean(s && s.replay));
+    if (!s || s.kind !== 'player' || !s.engineOn || s.thinking || s.replay) return;
     const fen = s.chess.fen();
     if (fen === s.evalFen) return;
     s.evalFen = fen;
@@ -796,6 +798,58 @@ export function createTactics(ctx) {
   }
 
   /** After a puzzle: one big Next button (or Back to My Coach once today's goal is met), the rest small. */
+  // ------------------------------------------------------------ how your game went on
+
+  /** The saved puzzle behind the one on screen (the copy in your saved data). */
+  const stored = () => getData().myPuzzles.find((x) => x.id === s.p.id);
+
+  async function startReplay() {
+    let p = stored();
+    if (!p) return;
+    if (!p.gameLine) {
+      s.replay = { loading: true, moves: [], i: 0 };
+      renderPanel();
+      const slug = (s.p.setId || '').replace(/^mistakes-/, '');
+      const c = getData().coach || {};
+      const user = c.username && c.username.toLowerCase().replace(/[^a-z0-9]+/g, '-') === slug ? c.username : slug;
+      try {
+        const n = await fillGameLines(getData().myPuzzles.filter((x) => x.setId === s.p.setId), user);
+        if (n) persist();
+      } catch { /* shown below */ }
+      if (!s || !s.replay) return;
+      p = stored();
+      if (!p || !p.gameLine) { s.replay = null; setStatus("Couldn't find the game", "The game's moves couldn't be loaded from chess.com. Check your connection, or try again later.", 'bad'); return; }
+    }
+    s.replay = { moves: p.gameLine, i: 0 };
+    replayShow();
+  }
+
+  function replayShow() {
+    const r = s.replay;
+    const c = new Chess(s.p.fen);
+    let last = null;
+    for (const m of r.moves.slice(0, r.i)) { const mv = c.move(m); last = [mv.from, mv.to]; }
+    board.setArrows([]);
+    board.marks = {};
+    board.setGame(c, last);
+    renderPanel();
+  }
+
+  function replayDock() {
+    const r = s.replay;
+    if (r.loading) return '<div class="status tone-ask"><p class="status-title">Your game</p><p class="status-text"><span class="spinner" aria-hidden="true"></span> Loading the game from chess.com…</p></div>';
+    const now = r.i ? numbered(s.p.fen, r.moves.slice(0, r.i), r.i - 1) : '';
+    const next = numbered(s.p.fen, r.moves.slice(0, r.i + 4), r.i);
+    const title = r.i === 0 ? 'Your game: the position' : r.i === 1 ? `You played ${now}` : `In your game: ${now}`;
+    const text = r.i >= r.moves.length ? (r.moves.length >= 40 ? 'That is 20 moves on from the puzzle.' : 'The game ended here.') : `Next: ${next}${r.moves.length - r.i > 4 ? ' …' : ''}`;
+    return `<div class="status tone-ask"><p class="status-title">${esc(title)}<span class="dock-count">${r.i}/${r.moves.length}</span></p><p class="status-text">${esc(text)}</p></div>
+      <div class="row dock-actions">
+        <button class="btn" type="button" data-tac="rp-prev" ${r.i ? '' : 'disabled'}>← Back</button>
+        <button class="btn primary" type="button" data-tac="rp-next" ${r.i < r.moves.length ? '' : 'disabled'}>Next move →</button>
+        <button class="btn ghost" type="button" data-tac="rp-exit">Back to the puzzle</button>
+      </div>`;
+  }
+
   function doneActions() {
     const n = s.puzzles.length;
     const g = planGoal();
@@ -831,7 +885,7 @@ export function createTactics(ctx) {
       </div>
       ${s.blurb ? `<p class="hint">${esc(s.blurb)}</p>` : ''}
       <div class="dock">
-        ${thinkLocked() ? `<div class="status tone-ask">
+        ${s.replay ? replayDock() : thinkLocked() ? `<div class="status tone-ask">
           <p class="status-title">Think first<span class="dock-count">${s.p.rating ? `Rated ${esc(s.p.rating)} · ` : ''}${s.i + 1}/${n}</span></p>
           <p class="status-text">Look for every check, capture and threat, for both sides. Tap each once you've looked.</p>
         </div>
@@ -840,7 +894,9 @@ export function createTactics(ctx) {
           <p class="status-title">${esc(s.status.title)}<span class="dock-count">${s.p.rating ? `Rated ${esc(s.p.rating)} · ` : ''}${s.i + 1}/${n}</span></p>
           <p class="status-text">${esc(s.status.text)}</p>
           ${s.done && s.why && !s.free ? `<p class="status-why">${esc(s.why)}</p>` : ''}
-          ${s.done && !s.free && s.p && s.p.fen ? lookLink(solverFen(s.p), 'Piece strength and the top 3 moves') : ''}
+          ${s.done && !s.free && s.p && s.p.fen ? (s.p.gameMove
+            ? `<p class="ps-look"><button class="btn small ghost" type="button" data-tac="game-replay">How your game went on →</button> <a class="btn small ghost" href="${lookHref(solverFen(s.p))}">Top 3 moves →</a></p>`
+            : lookLink(solverFen(s.p), 'Piece strength and the top 3 moves')) : ''}
           ${s.done && s.p.gameMove ? `<p class="dock-game">In your game: <strong>${esc(gameErrorText(s.p.gameMove))}</strong></p>` : ''}
           ${s.done && weaknessOf(s.p) && !s.p.gameMove ? `<p class="dock-weakness">Weakness: <strong>${esc(weaknessOf(s.p).name)}</strong></p>` : ''}
         </div>
@@ -1513,6 +1569,10 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
     },
     'pp-add': () => addPasted(),
     'play-on': () => playOn(),
+    'game-replay': () => startReplay(),
+    'rp-prev': () => { if (s.replay && s.replay.i > 0) { s.replay.i--; replayShow(); } },
+    'rp-next': () => { if (s.replay && s.replay.i < s.replay.moves.length) { s.replay.i++; replayShow(); } },
+    'rp-exit': () => { s.replay = null; board.setGame(s.chess, s.lastMove); renderPanel(); },
     'take-back': () => takeBack(),
     engine: () => {
       s.engineOn = !s.engineOn;
@@ -1600,6 +1660,11 @@ Ch1 P2 | r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 1. B
     if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea, select, [contenteditable]')) return;
     if (document.querySelector('dialog[open]')) return;
     const k = e.key.toLowerCase();
+    if (s.replay && !s.replay.loading && (k === 'arrowright' || k === 'arrowleft')) {
+      e.preventDefault();
+      handlers[k === 'arrowright' ? 'rp-next' : 'rp-prev']();
+      return;
+    }
     if ((k === 'enter' || k === 'arrowright') && s.done && !s.free) {
       if (k === 'enter' && e.target.closest('button, a')) return; // the focused button handles Enter itself
       e.preventDefault();

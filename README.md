@@ -136,6 +136,10 @@ you miss come back sooner.
 - **Tabs** (`js/tabs.js`) on Coach, Drills, Tactics, Repertoires and Your
   progress. Each page remembers its last tab (key `book-moves:tabs`, apart
   from your saved work); links such as `#coach-lastgame` open the right tab.
+- **How your game went on** (`js/gameline.js`): after a puzzle from your
+  games, step through the next 20 moves actually played. New puzzles save
+  them (`gameLine`, SAN); older ones are filled once from chess.com's public
+  archives (last 12 months), matched by the game link, with the game's date.
   The Coach plan adds two of them each week, picked from the kinds of
   mistakes in your games (or the weaknesses chosen in a manual plan), plus
   Blunder check (first choice when you move too fast or leave pieces

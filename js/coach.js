@@ -877,7 +877,7 @@ export function createCoach(ctx) {
           pattern: `In the game you played ${playedSan} (${fmt(after)}); ${bestSan} keeps ${fmt(before)}`,
           elo: g.myRating ? String(g.myRating) : undefined,
           set: `My mistakes · ${c.username}`, setId: `mistakes-${c.username.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-          created: Date.now(), source: g.url, ...(g.end ? { played: g.end } : {}),
+          created: Date.now(), source: g.url, ...(g.end ? { played: g.end } : {}), gameLine: g.moves.slice(i, i + 40),
         };
         Object.defineProperty(item, 'drop', { value: before - after }); // how much it cost; not saved
         found.push(item);
@@ -1203,6 +1203,7 @@ export function createCoach(ctx) {
     for (const p of top) {
       const old = have.get(`${p.fen}|${p.line[0]}`);
       if (old && p.played && !old.played) old.played = p.played; // dates for puzzles saved before they were kept
+      if (old && p.gameLine && !old.gameLine) old.gameLine = p.gameLine;
       const keep = old || Object.assign(p, { set: `My mistakes · ${name}`, setId, inReview: true });
       if (!old) data.myPuzzles.push(keep);
       keep.inReview = true;
@@ -1988,7 +1989,7 @@ Keep it in plain words and only use figures from my games.`;
         let added = 0;
         for (const p of found) {
           const old = have.get(`${p.fen}|${p.line[0]}`);
-          if (!old) { data.myPuzzles.push(p); added++; } else if (p.played && !old.played) old.played = p.played; // dates for older puzzles
+          if (!old) { data.myPuzzles.push(p); added++; } else { if (p.played && !old.played) old.played = p.played; if (p.gameLine && !old.gameLine) old.gameLine = p.gameLine; } // for older puzzles
         }
         c.mistakesSet = setId;
         enrolMistakes(data);

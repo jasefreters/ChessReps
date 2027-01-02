@@ -1458,3 +1458,4 @@ dialog.summary .row { margin-top: 14px; }
 .dock-game { margin: 4px 0 0; font-size: 0.88rem; color: var(--ink); }
 
 .ps-summary { margin: 0 0 8px; font-size: 0.92rem; }
+.evalbar.replaying { visibility: hidden; }
