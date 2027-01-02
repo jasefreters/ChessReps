@@ -269,9 +269,40 @@ export function wireReasons() {
 }
 
 // ---------------------------------------------------------------- the Look at this position page
+// One short step at a time: who's better, what's the danger, your worst piece, your move,
+// then Stockfish's top 3 one card at a time. Stockfish starts thinking straight away.
 
 const BADGE_KEY = 'book-moves:look-badges'; // on/off switch for the strength badges (this browser only)
 const badgesOn = () => { try { return localStorage.getItem(BADGE_KEY) !== 'off'; } catch { return true; } };
+const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+const PNAME = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+const colour = (c) => (c === 'w' ? 'White' : 'Black');
+
+/** Material for each side, in pawns. */
+function material(fen) {
+  const out = { w: 0, b: 0 };
+  for (const ch of fen.split(' ')[0]) if (/[pnbrq]/i.test(ch)) out[ch === ch.toUpperCase() ? 'w' : 'b'] += VAL[ch.toLowerCase()];
+  return out;
+}
+
+/** What the other side threatens to win if it were their move: [{ from, to, san, captured, gain }], biggest first. */
+function threatsTo(fen, Chess) {
+  const f = fen.split(' ');
+  f[1] = f[1] === 'w' ? 'b' : 'w';
+  f[3] = '-';
+  let opp;
+  try { opp = new Chess(f.join(' ')); } catch { return []; }
+  const best = new Map();
+  for (const m of opp.moves({ verbose: true })) {
+    if (!m.captured || m.captured === 'k') continue;
+    const after = new Chess(opp.fen());
+    after.move(m);
+    const back = after.moves({ verbose: true }).some((x) => x.to === m.to);
+    const gain = back ? VAL[m.captured] - VAL[m.piece] : VAL[m.captured];
+    if (gain >= 1 && (!best.has(m.to) || best.get(m.to).gain < gain)) best.set(m.to, { from: m.from, to: m.to, san: m.san, captured: m.captured, gain });
+  }
+  return [...best.values()].sort((a, b) => b.gain - a.gain);
+}
 
 /** Render #look-<fen>. Board is js/board.js's class, Chess is chess.js. */
 export function renderLook(app, fen0, { Board, Chess, onStudied }) {
@@ -283,7 +314,7 @@ export function renderLook(app, fen0, { Board, Chess, onStudied }) {
   }
   const history = [];
   let tag = 0;
-  let selected = null;
+  let st = null; // this position: { fen, me, step, lines, ... }
   app.innerHTML = `
   <section class="workspace look-page">
     <div class="board-col"><div id="board" class="board-host"></div></div>
@@ -296,84 +327,238 @@ export function renderLook(app, fen0, { Board, Chess, onStudied }) {
       </div>
       <div class="dock tk-dock">
         <p class="tk-mini"><a href="#drills" data-lk-back aria-label="Back">←</a><strong>Middlegame look</strong><span id="lk-turn-mini"></span></p>
-        <div class="card ps-card">
-          <h2 class="label">Stockfish's top 3</h2>
-          <div id="lk-top"></div>
-          <div class="row"><button class="btn small" type="button" id="lk-undo" hidden>← Undo move</button><button class="btn small ghost" type="button" id="lk-flip">Flip board</button></div>
-        </div>
-        <div class="card ps-card" id="lk-piece" aria-live="polite"></div>
-        <label class="switch-row"><input type="checkbox" id="lk-badges" ${badgesOn() ? 'checked' : ''}> Show piece strength on the board</label>
-        <p class="hint">Stockfish 17.1 picks and scores the moves, on this device. The strength numbers and reasons come from simple rules (safe squares, outposts, open files, pawns, king safety), so treat them as a guide, not the engine's verdict.</p>
+        <div id="lk-step" aria-live="polite"></div>
+        <details class="tk-how"><summary>How it works</summary>
+          <label class="switch-row"><input type="checkbox" id="lk-badges" ${badgesOn() ? 'checked' : ''}> Show piece strength numbers once you've picked your worst piece</label>
+          <p class="hint">On the top 3, tap any piece to see what helps or hurts it.</p>
+          <p class="hint">Stockfish 17.1 picks and scores the moves, on this device. The strength numbers and reasons come from simple rules (safe squares, outposts, open files, pawns, king safety), so treat them as a guide, not the engine's verdict.</p>
+        </details>
       </div>
     </aside>
   </section>`;
   const board = new Board(document.getElementById('board'), {
     captures: true,
-    onSquareClick: (sq) => { selected = board.pieces[sq] ? sq : null; showPiece(); },
+    canMove: (c) => Boolean(st && st.step === 'move' && c === st.me),
+    onMove: (m) => { yourMove(m); return false; },
   });
   board.setOrientation(game.turn());
+  const tapMode = (fn) => { board.opts.onSquareClick = fn || undefined; };
 
-  function showPiece() {
-    const box = document.getElementById('lk-piece');
-    if (!box) return;
-    const fen = game.fen();
-    board.setLit(selected ? [selected] : []);
-    if (selected) { box.innerHTML = pieceHtml(fen, selected); return; }
-    const w = worstPieces(fen);
-    const me = game.turn() === 'w' ? w.w : w.b;
-    const name = (x) => `${['', 'pawn', 'knight', 'bishop', 'rook', 'queen'][x.t]} on ${PS.sqn(x.q)}`;
-    box.innerHTML = `<p class="ps-head">Tap a piece to see what helps or hurts it.</p>
-      ${me ? `<p>Worst piece for the side to move: <button type="button" class="linklike" data-lk-pick="${PS.sqn(me.q)}">${name(me)}</button> (strength ${me.val}, usually ${me.base}). Improving it is often a good plan when there's no tactic.</p>` : ''}
-      <p class="hint">On the board: <span class="ps-key ps-strong">green</span> stronger than usual, <span class="ps-key ps-ok">grey</span> about usual, <span class="ps-key ps-poor">red</span> weaker. A pawn is 1, a knight 3, a rook 5.</p>`;
+  const box = () => document.getElementById('lk-step');
+  const status = (tone, title, text = '') => `<div class="status tone-${tone}"><p class="status-title">${title}</p>${text ? `<p class="status-text">${text}</p>` : ''}</div>`;
+  const row = (...btns) => `<div class="row dock-actions">${btns.filter(Boolean).join('')}</div>`;
+  const btn = (act, label, cls = '') => `<button class="btn ${cls}" type="button" data-lk="${act}">${label}</button>`;
+  const numbersShown = () => st.numbers && badgesOn();
+
+  function scoreWhite(l) { // Stockfish's score from White's side, in pawns (mate as ±99)
+    const v = l.mate != null ? (l.mate > 0 ? 99 : -99) : (l.cp || 0) / 100;
+    return st.me === 'w' ? v : -v;
   }
+  const verdict = (l) => {
+    const v = scoreWhite(l);
+    const a = Math.abs(v);
+    if (a >= 99) return `${v > 0 ? 'White' : 'Black'} has a forced mate`;
+    if (a < 0.5) return 'It is about level';
+    return `${v > 0 ? 'White' : 'Black'} is ${a >= 3 ? `winning, by about ${Math.round(a)} pawns` : a >= 1.5 ? 'clearly better' : 'a little better'}`;
+  };
 
-  function show(lastMove) {
+  function start(lastMove, step = 'who') {
     const fen = game.fen();
+    st = { fen, me: game.turn(), step, lines: null, top: 0, numbers: false, guessWho: null, your: null, danger: threatsTo(fen, Chess), last: lastMove || null };
     board.setGame(game, lastMove);
-    if (badgesOn()) board.setBadges(badgesFor(fen));
-    document.getElementById('lk-turn').innerHTML = `<span>${game.turn() === 'w' ? 'White' : 'Black'} to move</span>`;
-    document.getElementById('lk-turn-mini').textContent = `${game.turn() === 'w' ? 'White' : 'Black'} to move`;
-    document.getElementById('lk-undo').hidden = !history.length;
-    selected = null;
-    showPiece();
-    const top = document.getElementById('lk-top');
+    board.setBadges({});
+    board.setArrows([]);
+    board.setLit([]);
+    document.getElementById('lk-turn').innerHTML = `<span>${colour(st.me)} to move</span>`;
+    document.getElementById('lk-turn-mini').textContent = `${colour(st.me)} to move`;
     const my = ++tag;
-    if (game.isGameOver()) { top.innerHTML = `<p class="hint">${game.isCheckmate() ? 'Checkmate.' : 'The game is over here.'}</p>`; return; }
-    top.innerHTML = '<p class="loading"><span class="spinner" aria-hidden="true"></span> Stockfish is looking…</p>';
+    if (game.isGameOver()) { box().innerHTML = status('done', game.isCheckmate() ? 'Checkmate' : 'The game is over here') + undoRow(); return; }
     topMoves(fen).then((lines) => {
-      if (my !== tag || !document.getElementById('lk-top')) return;
-      top.innerHTML = topMovesHtml(fen, lines);
-      if (onStudied && lines.length && !studied.has(fen)) { studied.add(fen); onStudied(fen); }
-      top.querySelectorAll('.ps-top > li').forEach((li, i) => {
-        const b = document.createElement('button');
-        b.type = 'button'; b.className = 'btn small ghost ps-play'; b.textContent = 'Play it'; b.dataset.lkPlay = lines[i].pv[0];
-        li.querySelector('.ps-move').append(' ', b);
-      });
-    }).catch(() => { if (my === tag) top.innerHTML = "<p class=\"hint\">Stockfish couldn't start on this device.</p>"; });
+      if (my !== tag || !st || st.fen !== fen) return;
+      st.lines = lines;
+      draw();
+    }).catch(() => { if (my === tag) { st.lines = []; st.failed = true; draw(); } });
+    draw();
   }
 
-  const onClick = (e) => {
-    if (e.target.closest('[data-lk-back]') && history.length === 0 && window.history.length > 1) { e.preventDefault(); window.history.back(); return; }
-    const pick = e.target.closest('[data-lk-pick]');
-    if (pick) { selected = pick.dataset.lkPick; showPiece(); return; }
-    const playBtn = e.target.closest('[data-lk-play]');
-    if (playBtn) {
-      const u = playBtn.dataset.lkPlay;
-      history.push(game.fen());
-      const mv = game.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
-      show([mv.from, mv.to]);
+  const undoRow = () => (history.length ? row(btn('undo', '← Undo move'), btn('flip', 'Flip board', 'ghost')) : row(btn('flip', 'Flip board', 'ghost')));
+  const waiting = () => (st.lines ? '' : '<p class="hint"><span class="spinner" aria-hidden="true"></span> Stockfish is looking…</p>');
+
+  function draw() {
+    const el = box();
+    if (!el || !st) return;
+    tapMode(null);
+    board.setLit([]);
+    if (numbersShown()) board.setBadges(badgesFor(st.fen)); else board.setBadges({});
+    const opp = colour(st.me === 'w' ? 'b' : 'w');
+    const step = st.step;
+
+    if (step === 'who') {
+      if (st.guessWho === null) {
+        el.innerHTML = status('ask', "Who's better here?", 'Count the material, then look at the pieces and the kings.')
+          + row(btn('who-w', 'White'), btn('who-l', 'About level'), btn('who-b', 'Black'));
+        return;
+      }
+      if (!st.lines) { el.innerHTML = status('wait', 'Checking with Stockfish…') + waiting(); return; }
+      if (!st.lines.length) { el.innerHTML = status('bad', "Stockfish couldn't start on this device") + undoRow(); return; }
+      const v = scoreWhite(st.lines[0]);
+      const answer = v >= 0.5 ? 'w' : v <= -0.5 ? 'b' : 'l';
+      const close = Math.abs(v) < 1 && (st.guessWho === 'l' || answer === 'l');
+      const ok = st.guessWho === answer || close;
+      const m = material(st.fen);
+      const diff = m.w - m.b;
+      const matText = diff === 0 ? 'Material is level' : `${diff > 0 ? 'White' : 'Black'} is ${Math.abs(diff) === 1 ? 'a pawn' : `${Math.abs(diff)} pawns' worth`} up in material`;
+      const agree = (diff > 0 && v > 0.5) || (diff < 0 && v < -0.5) || (diff === 0 && Math.abs(v) < 0.5);
+      el.innerHTML = status(ok ? 'good' : 'bad', `${ok ? 'Right' : 'Not quite'}: ${esc(verdict(st.lines[0]))}.`,
+        `${matText}${agree ? '.' : ', but Stockfish looks further: piece activity, king safety or a tactic matter more here.'}`)
+        + row(btn('next', 'Next →', 'primary'));
       return;
     }
-    if (e.target.id === 'lk-undo' && history.length) { game = new Chess(history.pop()); show(); return; }
-    if (e.target.id === 'lk-flip') board.flip();
+
+    if (step === 'danger') {
+      const d = st.danger;
+      if (st.dangerPick === undefined) {
+        tapMode((sq) => { st.dangerPick = sq; draw(); });
+        el.innerHTML = status('ask', `What is ${opp} threatening?`, `Tap the piece of yours that's in danger.`)
+          + row(btn('no-danger', 'Nothing is in danger'));
+        return;
+      }
+      const hit = d.find((t) => t.to === st.dangerPick);
+      const ok = st.dangerPick === 'none' ? !d.length : Boolean(hit);
+      const show = hit || d[0];
+      if (show) board.setArrows(d.slice(0, 3).map((t) => ({ from: t.from, to: t.to, kind: 'answer' })));
+      el.innerHTML = status(ok ? 'good' : 'bad', ok ? (d.length ? 'Spotted it' : 'Right: nothing is in danger') : (d.length ? 'Not that one' : 'Nothing is in danger'),
+        show ? `${opp} threatens ${esc(show.san)}, winning the ${PNAME[show.captured]} on ${show.to}${d.length > 1 ? `. Also: ${d.slice(1, 3).map((t) => esc(t.san)).join(', ')}` : ''}.` : `${opp} can't win anything right now, so you're free to make a plan.`)
+        + row(btn('next', 'Next →', 'primary'));
+      return;
+    }
+
+    if (step === 'worst') {
+      const w = worstPieces(st.fen)[st.me];
+      if (!w) { st.step = 'move'; return draw(); }
+      if (st.worstPick === undefined) {
+        tapMode((sq) => { const p = game.get(sq); if (p && p.color === st.me && p.type !== 'k' && p.type !== 'p') { st.worstPick = sq; st.numbers = true; draw(); } });
+        el.innerHTML = status('ask', 'Which of your pieces is doing least?', 'Tap your worst piece (not the king or a pawn). The strength numbers appear once you have.');
+        return;
+      }
+      const all = PS.strength(PS.fromFen(st.fen));
+      const mine = all.find((x) => PS.sqn(x.q) === st.worstPick);
+      const ok = st.worstPick === PS.sqn(w.q) || (mine && mine.d <= w.d + 0.2);
+      board.setLit([PS.sqn(w.q)]);
+      const nm = (x) => `${PNAME['-pnbrqk'[x.t]]} on ${PS.sqn(x.q)}`;
+      const why = w.T.filter((t) => t.v < 0).sort((a, b) => a.v - b.v)[0];
+      el.innerHTML = status(ok ? 'good' : 'bad', ok ? `Yes: the ${nm(w)}` : `It's the ${nm(w)}`,
+        `Strength ${w.val}, where a ${PNAME['-pnbrqk'[w.t]]} is usually ${w.base}${why ? `: ${esc(why.txt.charAt(0).toLowerCase() + why.txt.slice(1))}` : ''}. Improving it is often the plan when there's no tactic.`)
+        + row(btn('next', 'Next →', 'primary'));
+      return;
+    }
+
+    if (step === 'move') {
+      if (!st.your) {
+        el.innerHTML = status('ask', 'Your move', `Play the move you'd choose as ${colour(st.me)}.`) + row(btn('skip-move', 'Just show me', 'ghost'));
+        return;
+      }
+      if (!st.your.done) { el.innerHTML = status('wait', `You played ${esc(st.your.san)}`, 'Checking it with Stockfish…') + waiting(); return; }
+      const y = st.your;
+      board.setArrows([{ from: y.from, to: y.to, kind: 'alt' }, ...(st.lines[0] ? [{ from: st.lines[0].pv[0].slice(0, 2), to: st.lines[0].pv[0].slice(2, 4), kind: 'main' }] : [])]);
+      const best = st.lines[0] ? sanOf(st.fen, st.lines[0].pv[0]) : '';
+      const title = y.rank === 0 ? `${esc(y.san)} is Stockfish's top choice` : y.rank > 0 ? `${esc(y.san)} is Stockfish's ${['', '2nd', '3rd'][y.rank]} choice` : `${esc(y.san)} isn't in the top 3`;
+      const text = y.rank === 0 ? 'Well found.' : `${y.loss != null ? `About ${y.loss.toFixed(1)} pawns worse than ${esc(best)}` : `Best is ${esc(best)}`}${y.bad ? `: it ${esc(y.bad.charAt(0).toLowerCase() + y.bad.slice(1))}` : ''}.`;
+      el.innerHTML = status(y.rank === 0 ? 'good' : y.rank > 0 ? 'ok' : 'bad', title, text) + row(btn('next', 'See the top 3 →', 'primary'));
+      return;
+    }
+
+    // step === 'top': Stockfish's top 3, one card at a time
+    if (!st.lines) { el.innerHTML = status('wait', "Stockfish's top 3") + waiting(); return; }
+    if (!st.lines.length) { el.innerHTML = status('bad', "Stockfish couldn't start on this device") + undoRow(); return; }
+    if (onStudied && !studied.has(st.fen)) { studied.add(st.fen); onStudied(st.fen); }
+    if (st.numbers === false && st.step === 'top' && st.fromPlay) st.numbers = true;
+    const i = st.top;
+    const l = st.lines[i];
+    const u = l.pv[0];
+    board.setArrows([{ from: u.slice(0, 2), to: u.slice(2, 4), kind: 'main' }]);
+    // Reasons, without repeating one already given for a better move.
+    const said = new Set();
+    let reasons = [];
+    st.lines.slice(0, i + 1).forEach((x, j) => {
+      const r = reasonsFor(st.fen, x.pv[0], x);
+      const extra = pawnPlanReason(st.fen, x.pv[0]);
+      const list = [...(extra ? [extra] : []), ...r.good].map((g) => g.txt).filter((t) => !said.has(t)).slice(0, 2);
+      list.forEach((t) => said.add(t));
+      if (j === i) reasons = list;
+    });
+    const side = colour(st.me);
+    // Tap a piece to see what helps or hurts it; Back returns to the moves.
+    tapMode((sq) => { if (game.get(sq)) { st.piece = sq; draw(); } });
+    if (st.piece) {
+      board.setLit([st.piece]);
+      el.innerHTML = `${row(btn('piece-back', '← Back to the moves', 'primary'))}<div class="card ps-card">${pieceHtml(st.fen, st.piece)}</div>`;
+      return;
+    }
+    // Straight here from Play it (no quiz): say who's better first, in a few words.
+    const lead = i === 0 && st.fromPlay ? `<strong>${esc(verdict(st.lines[0]))}.</strong> ` : '';
+    el.innerHTML = `
+      <div class="status tone-ask"><p class="status-title">${i + 1}. ${esc(sanOf(st.fen, u))} <span class="ps-eval">${esc(pawns(l))} for ${side}</span><span class="dock-count">${i + 1}/${st.lines.length}</span></p>
+      <p class="status-text">${lead}${reasons.length ? reasons.map(esc).join('. ') + '.' : 'Much the same ideas as the move above.'}</p></div>
+      ${row(btn('prev', '←', i ? '' : 'disabled-look'), btn('nextmove', '→', i + 1 < st.lines.length ? '' : 'disabled-look'), btn('play', 'Play it'), history.length ? btn('undo', 'Undo') : '', btn('again', 'New go', 'ghost'))}`;
+    el.querySelectorAll('.disabled-look').forEach((b) => { b.disabled = true; });
+  }
+
+  async function yourMove(m) {
+    if (!st || st.step !== 'move' || st.your) return;
+    let mv;
+    try { mv = new Chess(st.fen).move(m); } catch { return; }
+    st.your = { san: mv.san, from: mv.from, to: mv.to, uci: mv.from + mv.to + (mv.promotion || ''), done: false };
+    draw();
+    const my = tag;
+    while (!st.lines && my === tag) await new Promise((r) => setTimeout(r, 200));
+    if (my !== tag || !st.lines) return;
+    const y = st.your;
+    y.rank = st.lines.findIndex((l) => l.pv[0] === y.uci);
+    if (y.rank < 0 && st.lines[0]) {
+      try {
+        const r = await analyse(st.fen, { depth: 12, movetime: 1500, searchmoves: [y.uci] });
+        const sc = (l) => (l.mate != null ? (l.mate > 0 ? 99 : -99) : (l.cp || 0) / 100);
+        y.loss = Math.max(0, sc(st.lines[0]) - sc(r));
+      } catch { y.loss = null; }
+      const bad = reasonsFor(st.fen, y.uci).bad[0];
+      y.bad = bad ? bad.txt : null;
+    }
+    y.done = true;
+    if (my === tag) draw();
+  }
+
+  const NEXT = { who: 'danger', danger: 'worst', worst: 'move', move: 'top' };
+  const onClick = (e) => {
+    if (e.target.closest('[data-lk-back]') && history.length === 0 && window.history.length > 1) { e.preventDefault(); window.history.back(); return; }
+    const b = e.target.closest('[data-lk]');
+    if (!b || !st) return;
+    const a = b.dataset.lk;
+    if (a.startsWith('who-')) { st.guessWho = a.slice(4); draw(); }
+    else if (a === 'no-danger') { st.dangerPick = 'none'; draw(); }
+    else if (a === 'next') { st.step = NEXT[st.step] || 'top'; if (st.step === 'danger' && game.inCheck()) st.step = 'worst'; draw(); }
+    else if (a === 'skip-move') { st.step = 'top'; st.numbers = true; draw(); }
+    else if (a === 'piece-back') { st.piece = null; draw(); }
+    else if (a === 'prev') { st.top = Math.max(0, st.top - 1); draw(); }
+    else if (a === 'nextmove') { st.top = Math.min(st.lines.length - 1, st.top + 1); draw(); }
+    else if (a === 'play') {
+      const u = st.lines[st.top].pv[0];
+      history.push(game.fen());
+      const mv = game.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+      start([mv.from, mv.to], 'top'); // exploring a line: straight to the top 3
+      st.numbers = true; st.fromPlay = true;
+    }
+    else if (a === 'undo' && history.length) { game = new Chess(history.pop()); start(null, 'top'); st.numbers = true; }
+    else if (a === 'again') start(st.last, 'who');
+    else if (a === 'flip') board.flip();
   };
   const onChange = (e) => {
     if (e.target.id !== 'lk-badges') return;
     try { localStorage.setItem(BADGE_KEY, e.target.checked ? 'on' : 'off'); } catch {}
-    board.setBadges(e.target.checked ? badgesFor(game.fen()) : {});
+    draw();
   };
   app.addEventListener('click', onClick);
   app.addEventListener('change', onChange);
-  show();
+  start();
   return () => { tag++; app.removeEventListener('click', onClick); app.removeEventListener('change', onChange); };
 }
