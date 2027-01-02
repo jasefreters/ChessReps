@@ -355,7 +355,7 @@ export function createTactics(ctx) {
     clearTimeout(s.timer);
     const p = s.puzzles[s.i];
     Object.assign(s, {
-      p, chess: new Chess(p.fen), idx: 0, mistakes: 0, hinted: false, shown: false,
+      p, chess: new Chess(p.fen), idx: 0, mistakes: 0, hinted: false, hintShown: false, gameShown: false, shown: false,
       done: false, awaiting: false, played: [], lastMove: null, confirmRemove: false,
       engineOn: s.engineUser, evalFen: null, free: false, thinking: false,
       think: getData().settings.thinkFirst ? { checks: false, captures: false, threats: false } : null,
