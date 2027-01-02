@@ -48,8 +48,12 @@ you miss come back sooner.
   know what to work on. Two fill-in templates sit by the upload buttons: a
   PGN game template (for typing in club or school games) and a stats
   spreadsheet (CSV) that turns your rating, opening results, weaknesses and
-  habits into a plan. The plan's openings are set up as repertoires
-  automatically, and its tasks tick themselves when finished on the site
+  habits into a plan. It reads your recent form only: the last 30 chess.com
+  games or the last 30 days, whichever holds more. Every plan has a White and
+  a Black opening: the one furthest below 50% (points over 3+ games), or, when
+  none is losing, the one you play most ("keep it sharp"), plus an optional
+  next-weakest opening with no day of its own. The plan's openings are set up
+  as repertoires automatically, and its tasks tick themselves when finished on the site
   (a daily activity log in `js/activity.js`, kept for two weeks); tasks done
   elsewhere, like a chess.com game, are ticked by hand.
 - **Puzzle helpers**: after a miss, a sentence on why the key move works
@@ -106,7 +110,8 @@ you miss come back sooner.
   puzzles due in your review today, and the plan's "Play a game, then add it"
   task ticks off. Each game is kept in `coach.played` (last 30); the last 10
   count three times as much as the chess.com scan when picking thinking
-  games, and an opening lost twice lately joins the plan's openings. The
+  games, and for openings they count for half, the chess.com games for the
+  other half (a game in both counts once, with the added games). The
   card says what changed. The username is kept on that device only
   (`book-moves:device:chesscom-user`, not in backups).
 - **At a glance** (each repertoire's Lines page): the whole move tree, your

@@ -1417,3 +1417,4 @@ dialog.summary .row { margin-top: 14px; }
 .look-form .label { margin: 0; }
 .look-form input { width: 100%; font: inherit; font-size: 0.85rem; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: inherit; }
 .lg-look { white-space: nowrap; font-weight: 600; }
+.op-card.op-optional { border-style: dashed; background: transparent; }

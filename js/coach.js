@@ -57,7 +57,9 @@ export function createCoach(ctx) {
       const m = await fetchJson(months[i]);
       // Games from a set-up position ("play from position", lessons) don't start from move 1: skip them, as uploads do.
       for (const g of (m.games || []).reverse()) if (g.rules === 'chess' && g.pgn && !/\[(SetUp|FEN)\s/.test(g.pgn)) list.push(g);
-      if (list.length >= 120 && i >= 2) break;
+      // Enough once there are 30 games and they reach back past 30 days.
+      const oldest = list.length ? list[list.length - 1].end_time * 1000 : Date.now();
+      if (list.length >= 30 && oldest <= Date.now() - 30 * 864e5) break;
     }
     const me = profile.username.toLowerCase();
     return { profile, stats, games: list.slice(0, 300).map((g) => fromChessCom(g, me)).filter(Boolean) };
@@ -126,14 +128,17 @@ export function createCoach(ctx) {
     g.clocks = [...g.pgn.matchAll(/\[%clk (\d+):(\d+):([\d.]+)\]/g)].map((m) => Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]));
   }
 
-  /** Recent form first: the last two months when they hold 40+ games, otherwise the most recent 40+. */
+  /** Recent form only: the last 30 days or the last 30 games, whichever holds more games. */
   function recentWindow(all) {
-    const cutoff = Date.now() - 61 * 864e5;
+    const cutoff = Date.now() - 30 * 864e5;
     const recent = all.filter((g) => g.end >= cutoff);
-    if (recent.length >= 40) return { list: recent, label: 'the last two months', recent: true };
-    const n = Math.min(all.length, Math.max(40, recent.length));
-    return { list: all.slice(0, n), label: `your last ${n} games (fewer than 40 in the last two months)`, recent: false };
+    if (recent.length >= 30) return { list: recent, label: 'the last 30 days', recent: true };
+    const n = Math.min(all.length, 30);
+    return { list: all.slice(0, n), label: `your last ${n} games`, recent: false };
   }
+
+  /** A short id for a game, so a game added by hand and fetched from chess.com counts once. */
+  const gameId = (color, moves) => { let h = 5381; const t = `${color}:${moves.join(' ').slice(0, 400)}`; for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h.toString(36); };
 
   async function analyseGames(all) {
     const idx = await openingIndex();
@@ -232,6 +237,8 @@ export function createCoach(ctx) {
     const similar = rated.filter((g) => Math.abs(g.oppBefore - g.myBefore) <= 50);
     return {
       window: win.label, recentWindow: win.recent, allGames: all.length,
+      // Each window game's opening and result, for weighing against the games you add (see planOpenings).
+      played: list.filter((g) => g.moves.length).map((g) => ({ id: gameId(g.color, g.moves), color: g.color, family: g.family, result: g.result })),
       games: list.length,
       from: Math.min(...list.map((g) => g.end)),
       to: Math.max(...list.map((g) => g.end)),
@@ -281,10 +288,55 @@ export function createCoach(ctx) {
     return best && best[1].score >= h.mainScore + 0.1 ? { name: tcText(best[0]), ...best[1] } : null;
   }
 
-  function weakOpenings(report) {
-    const all = [];
-    for (const col of ['w', 'b']) for (const o of report.analysis.openings[col]) if (o.n >= 3 && o.family !== 'Unknown opening') all.push({ ...o, color: col });
-    return all.filter((o) => o.score < 0.5).sort((a, b) => a.score - b.score || b.n - a.n).slice(0, 3);
+  /**
+   * The plan's openings: one as White and one as Black, then an optional weakest opening.
+   * Each opening's score is the chess.com window's games and your last 10 added games, each
+   * counting for half (either alone if the other has none). A game both added and fetched
+   * counts once, with the added games. An opening needs 3 games; the one furthest below 50%
+   * (by points over all its games) is the focus. With none below 50%, the focus is the one
+   * you play most ("keep it sharp"). The optional one is the lowest score not already used.
+   */
+  function planOpenings(report, picks = []) {
+    const added = recentPlayed().filter((g) => g.family && g.family !== 'Unknown opening');
+    const addedIds = new Set(added.map((g) => g.gid).filter(Boolean));
+    const rows = new Map();
+    const row = (color, family) => {
+      const k = `${color}:${family}`;
+      if (!rows.has(k)) rows.set(k, { color, family, c: [0, 0], a: [0, 0] });
+      return rows.get(k);
+    };
+    const pts = (r) => (r === 'W' ? 1 : r === 'D' ? 0.5 : 0);
+    const fetched = report && report.analysis ? report.analysis.played : null;
+    if (fetched) {
+      for (const g of fetched) if (g.family !== 'Unknown opening' && !addedIds.has(g.id)) { const r = row(g.color, g.family); r.c[0]++; r.c[1] += pts(g.result); }
+    } else if (report && report.analysis) {
+      // A report saved before games were listed: its opening totals.
+      for (const col of ['w', 'b']) for (const o of report.analysis.openings[col] || []) if (o.family !== 'Unknown opening') { const r = row(col, o.family); r.c[0] += o.n; r.c[1] += o.n * o.score; }
+    }
+    for (const g of added) { const r = row(g.color, g.family); r.a[0]++; r.a[1] += pts(g.result); }
+    const all = [...rows.values()].map((r) => {
+      const sc = r.c[0] ? r.c[1] / r.c[0] : null;
+      const sa = r.a[0] ? r.a[1] / r.a[0] : null;
+      const score = sc != null && sa != null ? (sc + sa) / 2 : sc != null ? sc : sa;
+      const n = r.c[0] + r.a[0];
+      return { color: r.color, family: r.family, n, score, addedN: r.a[0], below: (0.5 - score) * n };
+    });
+    const out = [];
+    for (const col of ['w', 'b']) {
+      const pick = picks.find((o) => o.color === col && o.family);
+      if (pick) { out.push({ ...(all.find((o) => o.color === col && o.family === pick.family) || {}), ...pick, why: 'picked' }); continue; }
+      const mine = all.filter((o) => o.color === col);
+      const ok = mine.filter((o) => o.n >= 3);
+      const weak = ok.filter((o) => o.score < 0.5).sort((x, y) => y.below - x.below || x.score - y.score)[0];
+      const main = (ok.length ? ok : mine).slice().sort((x, y) => y.n - x.n || x.score - y.score)[0];
+      if (weak) out.push({ ...weak, why: 'weak' });
+      else if (main) out.push({ ...main, why: 'main' });
+    }
+    const used = (o) => out.some((x) => x.color === o.color && x.family === o.family);
+    const opt = all.filter((o) => o.n >= 3 && !used(o)).sort((x, y) => x.score - y.score || y.n - x.n)[0];
+    if (opt) out.push({ ...opt, why: 'optional' });
+    // Weak ones first: Monday's task goes to the opening that needs it most.
+    return out.sort((x, y) => (x.why === 'optional') - (y.why === 'optional') || (y.why === 'weak') - (x.why === 'weak'));
   }
 
   /** Weaknesses you can pick in a manual plan (ids match the puzzle themes). */
@@ -342,20 +394,7 @@ export function createCoach(ctx) {
   }
 
   /** An opening you've lost twice or more in your last 10 added games goes to the front. */
-  function withRecentOpenings(list = []) {
-    const tally = new Map();
-    for (const g of recentPlayed()) {
-      if (!g.family || g.family === 'Unknown opening') continue;
-      const k = `${g.color}:${g.family}`;
-      const t = tally.get(k) || { color: g.color, family: g.family, n: 0, pts: 0 };
-      t.n++;
-      t.pts += g.result === 'W' ? 1 : g.result === 'D' ? 0.5 : 0;
-      tally.set(k, t);
-    }
-    const hot = [...tally.values()].filter((t) => t.n - t.pts >= 2 && t.pts / t.n < 0.5);
-    const rest = list.filter((o) => !hot.some((h) => h.color === o.color && h.family === o.family));
-    return [...hot.map((h) => ({ ...(list.find((o) => o.color === h.color && o.family === h.family) || {}), family: h.family, color: h.color, recent: true })), ...rest].slice(0, 3);
-  }
+
 
   /** What a week is built from, taken from a chess.com report. */
   function reportInputs(report) {
@@ -379,7 +418,7 @@ export function createCoach(ctx) {
     habit.unshift(lineFocus);
     const tc = bestControl(report.analysis);
     return {
-      lvl: puzzleLevel(report), openings: withRecentOpenings(weakOpenings(report)), themes: ['line', 'fork', 'hanging'],
+      lvl: puzzleLevel(report), openings: planOpenings(report), themes: ['line', 'fork', 'hanging'],
       focus: habit[0], convert: Boolean(ms0 && ms0.winning >= 4 && ms0.thrown / ms0.winning >= 0.2) || recentThrown() >= 2,
       playName: tc ? tc.name : report.analysis.mainClass || 'rapid', mistakes: c.mistakesSet, manual: false, middlegame: middlegameNeed(),
       ...thinkingFor(ms ? ms.kinds : {}, [], ms ? ms.total : 0),
@@ -416,7 +455,7 @@ export function createCoach(ctx) {
     const themes = m.themes.length ? m.themes : ['line', 'fork'];
     const focus = m.habits.length ? HABITS[m.habits[0]].focus : THEMES[themes[0]].focus;
     return {
-      lvl: LEVELS.find((l) => l.id === m.level) || LEVELS[1], openings: withRecentOpenings(m.openings), themes,
+      lvl: LEVELS.find((l) => l.id === m.level) || LEVELS[1], openings: planOpenings(coach().report, m.openings), themes,
       focus, convert: m.habits.includes('convert') || recentThrown() >= 2, playName: tcText(m.playName || 'rapid'), mistakes: coach().mistakesSet, manual: true, middlegame: middlegameNeed(),
       ...thinkingFor(withRecentKinds({}), [...themes, ...m.habits], 0),
     };
@@ -424,6 +463,7 @@ export function createCoach(ctx) {
 
   function buildPlan(inp) {
     const { lvl, openings: weak, themes } = inp;
+    const plOps = weak.filter((o) => o.why !== 'optional'); // the optional weakest opening gets no day of its own
     const lvlNum = LEVELS.indexOf(lvl) + 1;
     const repFor = (o) => getData().repertoires.find((r) => r.presetId === `coach:${o.color}:${o.family}`);
     const side = (o) => (o.color === 'w' ? 'White' : 'Black');
@@ -462,17 +502,17 @@ export function createCoach(ctx) {
       : THEMES[id].drill === 'forks' ? { text: 'Fork finder: one round', sub: 'spot the forks, against the clock', href: '#drill-forks', track: { key: 'drill:forks', n: 1 }, mins: 4 } : theme(id, 10));
     const [t1, t2 = t1, t3 = t2] = themes;
     const days = [
-      [opTask(weak[0]), theme(t1, 10)],
+      [opTask(plOps[0]), theme(t1, 10)],
       [mist(5), drillFor(t1), ...(inp.middlegame ? [look] : [])],
-      [opTask(weak[1] || weak[0], true), think(g1)],
+      [opTask(plOps[1] || plOps[0], true), think(g1)],
       [theme(t2, 10), play(), works],
       // Friday: Find the defence in place of plain puzzles (no own-game mistakes yet), unless it's already in the week.
-      [!inp.mistakes && ![g1, g2].includes('defend') ? think('defend') : mist(5), opTask(weak[2] || weak[0]), inp.blindfold ? think('blind') : drillFor(t2 === t1 ? t3 : t2), ...(inp.middlegame ? [look] : [])],
+      [!inp.mistakes && ![g1, g2].includes('defend') ? think('defend') : mist(5), opTask(plOps[1] || plOps[0]), inp.blindfold ? think('blind') : drillFor(t2 === t1 ? t3 : t2), ...(inp.middlegame ? [look] : [])],
       [play(), inp.convert ? { text: 'Convert 2 winning positions', sub: 'Win it from here, against Stockfish', href: '#drill-convert', track: { key: 'drill:convert', n: 2 }, mins: 10 } : think(g2)],
       [opTask(null), { text: 'Rest day', sub: 'optional: one game of Guess the move', href: '#drill-guess', rest: true }],
     ];
     days.focus = inp.focus || null;
-    days.openings = weak.slice(0, 3);
+    days.openings = weak.slice(0, 3); // White and Black, then the optional weakest
     return days;
   }
 
@@ -594,8 +634,16 @@ export function createCoach(ctx) {
       const title = owner(o.family) === o.color ? `The ${esc(short)}` : `Against the ${esc(short)}`;
       const side = o.color === 'w' ? 'White' : 'Black';
       const days = r ? DAY_NAMES.filter((_, i) => plan[i].some((t) => String(t.href || '').endsWith(r.id))) : [];
+      const mainWord = owner(o.family) === 'b' && o.color === 'b' ? 'defence' : 'opening';
+      const stat = o.score != null && o.n
+        ? (o.addedN && o.addedN === o.n ? `${Math.round(o.score * 100)}% from the ${plural(o.n, 'game')} you added`
+          : `${Math.round(o.score * 100)}% from ${plural(o.n, 'recent game')}${o.addedN ? `, with the ${plural(o.addedN, 'game')} you added counting for half` : ''}`)
+        : '';
       const why = [
-        o.recent ? "You've lost it twice lately in games you added." : o.score != null && o.n ? `${k === 0 ? 'Your weakest opening' : 'A weak spot'}: ${Math.round(o.score * 100)}% from ${plural(o.n, 'game')}.` : 'You picked it in your setup.',
+        o.why === 'weak' ? `Your weakest as ${side}: ${stat}.`
+          : o.why === 'main' ? `Your main ${mainWord} as ${side}${stat ? `: ${stat}` : ''}. Nothing is losing lately, so keep it sharp.`
+          : o.why === 'optional' ? `Optional, when you have time: ${stat}. It has no day of its own.`
+          : o.why === 'picked' || !stat ? 'You picked it in your setup.' : `${stat}.`,
         days.length ? `It's in ${dayList(days.map((d) => `${d}'s`))} plan.` : '',
       ].filter(Boolean).join(' ');
       let body;
@@ -609,8 +657,8 @@ export function createCoach(ctx) {
           <div class="op-btns"><a class="btn primary" href="#train-${r.id}">Learn the moves</a><a class="btn" href="#drill-spar-${r.id}">Play it against Stockfish</a><a class="btn ghost" href="#lines-${r.id}">See all lines</a></div>`;
       } else if (pending) body = '<p class="hint">Setting up the moves…</p>';
       else body = `<div class="op-btns"><button class="btn" type="button" data-coach="build-rep" data-color="${o.color}" data-family="${esc(o.family)}">Set it up again</button></div>`;
-      return `<section class="op-card" aria-label="Your opening: ${esc(o.family)}">
-          <p class="label">Your opening this week</p>
+      return `<section class="op-card${o.why === 'optional' ? ' op-optional' : ''}" aria-label="${o.why === 'optional' ? 'Optional opening' : 'Your opening'}: ${esc(o.family)}">
+          <p class="label">${o.why === 'optional' ? (o.score < 0.5 ? 'Optional: your weakest opening' : 'Optional: your next opening') : `Your ${side} opening this week`}</p>
           <h2 class="op-title">${title} <span class="hint">· you play ${side}</span></h2>
           ${why ? `<p class="op-why">${esc(why)}</p>` : ''}${body}
         </section>`;
@@ -666,6 +714,11 @@ export function createCoach(ctx) {
     if (inp.middlegame && !tasks.some((t) => t.track && t.track.key === 'look:study')) {
       const mg = middlegameMistakes()[0];
       items.push({ href: mg ? lookHref(mg.fen) : '#drills', text: 'Middlegame look', why: 'Most of your mistakes come in the middlegame: see why the best moves work' });
+    }
+    const opt = (plan.openings || []).find((o) => o.why === 'optional');
+    if (opt) {
+      const r = repForOpening(opt);
+      items.push({ href: r ? `#train-${r.id}` : '#coach-plan', text: `${opt.score < 0.5 ? 'Weakest opening' : 'Another opening'}: ${opt.family} as ${opt.color === 'w' ? 'White' : 'Black'}`, why: `${Math.round(opt.score * 100)}% from ${plural(opt.n, 'recent game')}. Learn a few lines when you have time` });
     }
     if (!inToday('#drill-strengths')) items.push({ href: '#drill-strengths', text: 'What works for you', why: 'Practise the choices you already make well' });
     items.push({ href: '#daily', text: `Daily challenge${dailyDone(getData()) ? ' ✓' : ''}`, why: 'One puzzle, the same for everyone. Share it with your mates' });
@@ -1129,7 +1182,7 @@ export function createCoach(ctx) {
     c.mistakeStats = keepStats;
     const id = `${g.color}:${g.moves.join(' ').slice(0, 400)}`;
     const list = (c.played ||= []).filter((x) => x.id !== id);
-    list.unshift({ id, at: Date.now(), color: g.color, result: g.result, family, tc: g.timeControl || '', kinds: gs.kinds, total: gs.total, thrown: gs.winning > 0 && g.result !== 'W' });
+    list.unshift({ id, gid: gameId(g.color, g.moves), at: Date.now(), color: g.color, result: g.result, family, tc: g.timeControl || '', kinds: gs.kinds, total: gs.total, thrown: gs.winning > 0 && g.result !== 'W' });
     c.played = list.slice(0, 30);
     const top = found.sort((a, b) => b.drop - a.drop).slice(0, 3);
     const data = getData();
@@ -1167,7 +1220,7 @@ export function createCoach(ctx) {
     const newGames = (b.thinking || []).filter((k) => !(a && a.thinking || []).includes(k));
     if (newGames.length) out.push(`${newGames.map(name).join(' and ')} ${newGames.length === 1 ? 'is' : 'are'} now in your week.`);
     const newOps = (b.openings || []).filter((o) => !(a && a.openings || []).some((x) => x.color === o.color && x.family === o.family));
-    for (const o of newOps) out.push(`The ${o.family} as ${o.color === 'w' ? 'White' : 'Black'} is now one of your plan's openings: you've lost it twice lately.`);
+    for (const o of newOps) out.push(`The ${o.family} as ${o.color === 'w' ? 'White' : 'Black'} is now ${o.why === 'optional' ? 'your optional weakest opening' : `your ${o.color === 'w' ? 'White' : 'Black'} opening this week`}${o.score != null ? ` (${Math.round(o.score * 100)}% from ${plural(o.n, 'game')})` : ''}.`);
     if (b.convert && !(a && a.convert)) out.push('Win it from here is in your week: you let winning positions slip.');
     if (b.focus !== (a && a.focus)) out.push(`New focus in every game: ${b.focus}.`);
     if (!out.length) out.push('Your plan stays the same. This game matches what it already works on.');
@@ -1638,7 +1691,7 @@ Keep it in plain words and only use figures from my games.`;
     const inp = reportInputs(rep);
     const plan = buildPlan(inp);
     const deltas = (k) => (rep.prevRatings && rep.prevRatings[k] && rep.ratings[k] !== rep.prevRatings[k] ? ` <span class="delta ${rep.ratings[k] > rep.prevRatings[k] ? 'up' : 'down'}">${rep.ratings[k] > rep.prevRatings[k] ? '+' : ''}${rep.ratings[k] - rep.prevRatings[k]}</span>` : '');
-    const weak = weakOpenings(rep);
+    const weak = (inp.openings || []).filter((o) => o.why === 'weak' || o.why === 'optional'); // highlighted in Your games
     const h = a.habits;
     const lvl = puzzleLevel(rep);
     const findings = [];
@@ -1736,11 +1789,11 @@ Keep it in plain words and only use figures from my games.`;
       <div class="card coach-scan">
         <div class="row">
           <label for="scan-n">Games to check</label>
-          <select id="scan-n" class="scan-n"><option value="60" selected>60 most recent (most reliable)</option><option value="40">40 most recent</option><option value="20">20 most recent (quick look)</option><option value="losses">20 most recent losses</option></select>
+          <select id="scan-n" class="scan-n"><option value="recent" selected>Your recent games (last 30, or 30 days)</option><option value="20">20 most recent (quick look)</option><option value="losses">Recent losses</option></select>
           <button class="btn primary" type="button" data-coach="scan">Find my mistakes</button>
           <button class="btn ghost" type="button" data-coach="stop-scan" hidden>Stop and keep results</button>
         </div>
-        <p class="hint">40–60 games give reliable mistake patterns. A full scan can take 10–20 minutes on a phone; keep this page open (you can stop at any time and keep what's been found).</p>
+        <p class="hint">Your recent games show your current habits. A full scan can take 5–10 minutes on a phone; keep this page open (you can stop at any time and keep what's been found).</p>
         <progress id="scan-progress" max="1" value="0" hidden></progress>
         ${c.mistakesSet ? `<p><a class="btn" href="#puzzles-set-${esc(c.mistakesSet)}">Practise my mistakes (${getData().myPuzzles.filter((p) => p.setId === c.mistakesSet).length})</a></p>` : ''}
         <p class="form-msg" id="scan-msg" role="status"></p>
@@ -1895,7 +1948,8 @@ Keep it in plain words and only use figures from my games.`;
           ({ games } = await loadChessCom(c.username, (t) => { msg.textContent = t; }));
         }
         const choice = document.getElementById('scan-n').value;
-        const pick = choice === 'losses' ? games.filter((g) => g.result === 'L').slice(0, 20) : games.slice(0, Number(choice));
+        const recent = recentWindow(games).list; // the last 30 games or 30 days, whichever is more
+        const pick = choice === 'losses' ? recent.filter((g) => g.result === 'L') : choice === 'recent' ? recent : recent.slice(0, Number(choice));
         stopRequested = false;
         const bar = document.getElementById('scan-progress');
         const stopBtn = app.querySelector('[data-coach="stop-scan"]');
