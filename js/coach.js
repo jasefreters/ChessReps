@@ -55,7 +55,8 @@ export function createCoach(ctx) {
     for (let i = 0; i < months.length && i < 12 && list.length < 300; i++) {
       progress(`Fetching games… ${list.length} so far`);
       const m = await fetchJson(months[i]);
-      for (const g of (m.games || []).reverse()) if (g.rules === 'chess' && g.pgn) list.push(g);
+      // Games from a set-up position ("play from position", lessons) don't start from move 1: skip them, as uploads do.
+      for (const g of (m.games || []).reverse()) if (g.rules === 'chess' && g.pgn && !/\[(SetUp|FEN)\s/.test(g.pgn)) list.push(g);
       if (list.length >= 120 && i >= 2) break;
     }
     const me = profile.username.toLowerCase();
@@ -118,6 +119,8 @@ export function createCoach(ctx) {
   function parseGame(g) {
     if (g.moves) return;
     const c = new Chess();
+    // A game from a set-up position can't be replayed from the normal start, so it counts as having no moves.
+    if (/\[(SetUp|FEN)\s/.test(g.pgn || '')) { g.moves = []; return; }
     try { c.loadPgn(g.pgn); } catch { g.moves = []; return; }
     g.moves = c.history();
     g.clocks = [...g.pgn.matchAll(/\[%clk (\d+):(\d+):([\d.]+)\]/g)].map((m) => Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]));
@@ -759,11 +762,14 @@ export function createCoach(ctx) {
       const evals = []; // side-to-move score at each ply, from ply 8
       const fens = [];
       const ucis = [];
+      let readable = true;
       for (const san of g.moves.slice(0, 120)) {
         fens.push(board.fen());
-        const mv = board.move(san);
+        let mv;
+        try { mv = board.move(san); } catch { readable = false; break; }
         ucis.push(mv.from + mv.to + (mv.promotion || ''));
       }
+      if (!readable) continue; // one unreadable game never stops the scan
       fens.push(board.fen());
       const start = Math.min(8, fens.length);
       for (let i = start; i < fens.length; i++) {
@@ -918,12 +924,12 @@ export function createCoach(ctx) {
             else if (i >= 2 && g.moves[i + 1]) {
               const pkey = key;
               const pfen = b.fen();
-              b.move(san);
+              try { b.move(san); } catch { break; }
               leak = { kind: 'them', pkey, pfen, key: R.posKey(b.fen()), fen: b.fen(), after: san, played: g.moves[i + 1] };
             }
             break;
           }
-          b.move(san);
+          try { b.move(san); } catch { break; }
           key = hit[1].to;
         }
         if (leak && (!best || i > best.ply)) best = { ...leak, ply: i, repId: rep.id, url: g.url };
