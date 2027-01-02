@@ -154,8 +154,8 @@ you miss come back sooner.
   player shares a code (`BM1.` and the week's numbers with a nickname) and
   pastes in their mates' codes for a table. Saved in `league`.
 - **Blunder check, Knight routes, What's their plan?** (thinking games): tap
-  every capture and check before moving, on the piece or where it lands
-  (against the clock, then both sides; results marked ✓ ? ✗ and listed in words);
+  play every capture and check on the board, one at a time (each piece goes
+  back; against the clock, then both sides; found in green, missed in orange);
   a knight's shortest route around pawn-guarded squares; guess the opponent's
   plan in a master game, then watch it play on.
 - **What works for you** (Drills, and Extra for you today): your strengths from

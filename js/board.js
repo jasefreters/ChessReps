@@ -210,7 +210,7 @@ export class Board {
       let cls = 'sq ' + ((file + rank) % 2 === 1 ? 'dark' : 'light');
       if (this.lastMove && (sq === this.lastMove[0] || sq === this.lastMove[1])) cls += ' last';
       if (sq === this.selected) cls += ' selected';
-      if (dests.has(sq)) cls += this.pieces[sq] ? ' dest capture' : ' dest';
+      if (dests.has(sq) && !this.opts.noDests) cls += this.pieces[sq] ? ' dest capture' : ' dest';
       if (this.marks[sq]) cls += ' mark-' + this.marks[sq];
       if (this.lit.includes(sq)) cls += ' ps-lit';
       d.className = cls;

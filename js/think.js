@@ -11,6 +11,7 @@
 import { afterMoveHtml } from './look.js';
 import { Chess } from './chesslib.js';
 import { Board as BaseBoard, knownLast, posKey } from './board.js';
+import { play } from './sound.js';
 
 /** Boards here show the pieces taken from the board. */
 class Board extends BaseBoard { constructor(el, opts = {}) { super(el, { captures: true, ...opts }); } }
@@ -30,7 +31,7 @@ export const THINK = {
   plan: { name: 'Plan finder', text: 'A quiet position with no tactics. Three plans: pick the one Stockfish backs.' },
   defend: { name: 'Find the defence', text: "Puzzles in reverse: you're under attack and only one move holds. Find it." },
   count: { name: 'Count the trades', text: 'Pieces get taken on one square, back and forth. Who comes out ahead? Count it, then watch it play out.' },
-  scan: { name: 'Blunder check', text: 'Before you move, see everything: tap each capture and check, on the piece or the square it lands on. Your side first, then both sides.' },
+  scan: { name: 'Blunder check', text: 'Before you move, see everything: play each capture and check on the board, one at a time. Your side first, then both sides.' },
   knight: { name: 'Knight routes', text: "Take the knight to the marked square in the fewest moves, without landing where an enemy pawn can take it." },
   theirplan: { name: "What's their plan?", text: "Your opponent is about to move. Guess what they're planning, then watch the game to see if you were right." },
   strengths: { name: 'What works for you', text: 'Practise the choices you make best in your games: your best opening, trading, attacking and picking candidate moves.', page: true },
@@ -1037,11 +1038,26 @@ export function createThink(ctx) {
       if (t.size >= L.n[0] && t.size <= L.n[1]) item = { fen: p.fen, turn: p.turn, targets: t };
       s.seen.add(p.fen);
     }
-    s.item = { ...item, picked: new Set(), left: L.secs, checked: false };
-    const b = new Board(document.getElementById('board'), { onSquareClick: scanTap });
+    s.item = { ...item, found: [], wrong: 0, flash: '', left: L.secs, checked: false };
+    // Play each capture or check as a move; the piece goes back after each one.
+    // On levels 2 and 3 either side's pieces move (their moves come from the same position, their turn).
+    const mine = new Chess(item.fen);
+    let theirs = null;
+    if (L.both) { try { theirs = new Chess(passFen(item.fen)); } catch { theirs = null; } }
+    const b = new Board(document.getElementById('board'), {
+      noDests: true, // the dots would give the captures away
+      onMove: scanMove,
+    });
+    b.canMovePiece = (sq) => { const p = b.pieces[sq]; return Boolean(p) && !s.item.checked && (p[0] === item.turn || Boolean(theirs)); };
+    b.legalFrom = (sq) => {
+      const p = sq && b.pieces[sq];
+      if (!p) return [];
+      const g = p[0] === item.turn ? mine : theirs;
+      return g ? g.moves({ square: sq, verbose: true }) : [];
+    };
     boards = [b];
     b.setOrientation(item.turn);
-    b.setGame(new Chess(item.fen));
+    b.setGame(mine);
     b.lastMove = null; // one less colour: the last move doesn't matter here
     b.render();
     scanPanel();
@@ -1056,12 +1072,41 @@ export function createThink(ctx) {
     }, 1000);
   }
 
-  function scanTap(sq) {
+  /** A move entered on the board: a capture or check is found; anything else counts as one wrong. */
+  function scanMove(m) {
     const it = s && s.item;
-    if (!it || it.checked) return;
-    if (it.picked.has(sq)) { it.picked.delete(sq); delete boards[0].marks[sq]; boards[0].render(); } else { it.picked.add(sq); boards[0].marks[sq] = 'hint'; boards[0].render(); }
+    if (!it || it.checked) return false;
+    const b = boards[0];
+    const hit = scanMoves(it).find((x) => x.from === m.from && x.to === m.to);
+    if (hit) {
+      if (!it.found.includes(hit)) { it.found.push(hit); play('correct'); }
+      it.flash = `✓ ${saySan(hit)}`;
+    } else {
+      it.wrong++;
+      play('wrong');
+      const mv = b.legalFrom(m.from).find((x) => x.to === m.to);
+      it.flash = `✗ ${mv ? mv.san : `${m.from}–${m.to}`} isn't a capture or a check`;
+    }
+    scanDraw();
+    // The message goes where the instructions were, so the Check button stays on screen.
+    const f = document.querySelector('.tk-dock .status .status-text');
+    if (f) { f.textContent = it.flash; f.className = `status-text tk-scan-flash ${hit ? 'ok' : 'no'}`; f.setAttribute('aria-live', 'polite'); }
     const n = document.getElementById('tk-scan-n');
-    if (n) n.textContent = it.picked.size;
+    if (n) n.textContent = it.found.length;
+    return false; // never play it: the position stays as it was
+  }
+
+  /** Found moves as green arrows with a tick where they land; after Check, missed ones in orange. */
+  function scanDraw() {
+    const it = s.item;
+    const b = boards[0];
+    b.marks = {};
+    b.selected = null;
+    const missed = it.checked ? scanMoves(it).filter((m) => !it.found.includes(m)) : [];
+    for (const m of missed) b.marks[m.to] = 'scan-miss';
+    for (const m of it.found) b.marks[m.to] = 'scan-found';
+    b.setArrows([...it.found.map((m) => ({ from: m.from, to: m.to, kind: 'found' })), ...missed.slice(0, 10).map((m) => ({ from: m.from, to: m.to, kind: 'learn' }))]);
+    b.render();
   }
 
   /** Each capture or check once (a pawn that can promote four ways is one move). */
@@ -1077,23 +1122,14 @@ export function createThink(ctx) {
     const it = s.item;
     it.checked = true;
     clearInterval(s.tick);
-    const b = boards[0];
-    b.marks = {};
-    // Tapping either end of a capture or check finds it: the piece, or the square it lands on.
+    scanDraw();
     const moves = scanMoves(it);
-    const found = moves.filter((m) => it.picked.has(m.from) || it.picked.has(m.to));
+    const found = it.found;
     const missed = moves.filter((m) => !found.includes(m));
-    const ends = new Set(moves.flatMap((m) => [m.from, m.to]));
-    const wrong = [...it.picked].filter((sq) => !ends.has(sq));
-    for (const m of missed) b.marks[m.to] = 'scan-miss';
-    for (const m of found) { b.marks[m.to] = 'scan-found'; if (it.picked.has(m.from)) b.marks[m.from] = 'scan-found'; }
-    for (const sq of wrong) b.marks[sq] = 'scan-no';
-    b.setArrows(missed.slice(0, 10).map((m) => ({ from: m.from, to: m.to, kind: m.color === it.turn ? 'main' : 'answer' })));
-    b.render();
-    const ok = !missed.length && !wrong.length;
+    const ok = !missed.length && !it.wrong;
     s.tried++;
     if (ok) s.right++;
-    it.result = { ok, found, missed, wrong: wrong.length, total: moves.length };
+    it.result = { ok, found, missed, wrong: it.wrong, total: moves.length };
     score('scan', ok);
     scanPanel();
   }
@@ -1103,9 +1139,10 @@ export function createThink(ctx) {
     const L = SCAN[level('scan')];
     let body;
     if (!it.checked) {
-      body = status('ask', `${colorName(it.turn)} to move. ${L.both ? 'Both sides' : 'Your side only'}`, `Find every capture and check for ${L.both ? 'either side' : colorName(it.turn)}: tap the piece or the square it lands on. Tap again to undo.`)
+      body = status('ask', `${colorName(it.turn)} to move. ${L.both ? 'Both sides' : 'Your side only'}`, `Play every capture and check for ${L.both ? 'either side' : colorName(it.turn)}, one at a time. Each piece goes back after its move.`)
         + `<div class="bar drill-clock" aria-hidden="true"><span id="tk-scan-bar" style="width:${(it.left / L.secs) * 100}%"></span></div>`
-        + `<p class="tk-clock"><span id="tk-scan-n">${it.picked.size}</span> tapped · <span id="tk-scan-left">${it.left}s</span> left</p>`
+        + `<p class="tk-clock"><span id="tk-scan-n">${it.found.length}</span> found · <span id="tk-scan-left">${it.left}s</span> left</p>`
+
         + '<div class="row dock-actions"><button class="btn primary" type="button" data-tk="scan-check">Check</button></div>';
     } else {
       const r = it.result;
@@ -1114,9 +1151,11 @@ export function createThink(ctx) {
       const side = (m) => (L.both && m.color !== it.turn ? ' (theirs)' : '');
       const list = (ms) => ms.map((m) => saySan(m) + side(m)).join(', ');
       const text = [
-        r.found.length ? `✓ ${list(r.found)}.` : '',
-        r.missed.length ? `? Missed: ${list(r.missed)}.` : '',
-        r.wrong ? `✗ ${r.wrong === 1 ? 'One tap' : `${r.wrong} taps`} on nothing.` : '',
+        r.found.length && !r.missed.length ? `✓ ${list(r.found)}.` : '', // the green arrows already show what you found
+        r.missed.length <= 3 ? (r.missed.length ? `? Missed: ${list(r.missed)}.` : '')
+          : L.both ? `? Missed ${r.missed.length}. Yours: ${r.missed.filter((m) => m.color === it.turn).map((m) => m.san).join(', ') || 'none'}. Theirs: ${r.missed.filter((m) => m.color !== it.turn).map((m) => m.san).join(', ') || 'none'}.`
+            : `? Missed ${r.missed.length}: ${r.missed.map((m) => m.san).join(', ')}.`,
+        r.wrong ? `✗ ${r.wrong === 1 ? "One move wasn't" : `${r.wrong} moves weren't`} a capture or a check.` : '',
       ].filter(Boolean).join(' ');
       body = status(r.ok ? 'good' : 'bad', r.wrong ? `${head}, ${r.wrong} wrong` : head, text) + nextBtn();
     }

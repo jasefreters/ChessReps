@@ -1473,3 +1473,7 @@ dialog.summary .row { margin-top: 14px; }
 .sq.mark-scan-found::after { content: '✓'; background: #2c7a47; }
 .sq.mark-scan-miss::after { content: '?'; background: #b86f0a; }
 .sq.mark-scan-no::after { content: '✗'; background: #6b7078; }
+.arrow-found { fill: rgba(44, 140, 72, 0.85); }
+.tk-scan-flash { margin: 0; min-height: 1.4em; font-weight: 600; }
+.tk-scan-flash.ok { color: var(--good, #2c7a47); }
+.tk-scan-flash.no { color: var(--bad, #b13a31); }
