@@ -283,6 +283,12 @@ and pick the branch and the `/ (root)` folder. The site appears at
 
 `node --test tests/*.test.js` (Node 22; the browser test needs Playwright with Chromium).
 
+The chess audit is slower and separate: with `python3 -m http.server 8765` running,
+`node tests/audit/chess-audit.cjs [sample] [puzzle|plan|reason]` uses the site's Stockfish to check
+that puzzle answers stand out, Plan finder's wrong choices are sensible and the move reasons are true.
+It writes `tests/audit/report.md`. The `chess-coach-review` skill in `.claude/skills/` is the checklist
+to follow before changing a drill.
+
 ## Credits
 
 See [NOTICE.md](NOTICE.md) for third-party licences.
