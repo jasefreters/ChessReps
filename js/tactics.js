@@ -380,6 +380,7 @@ export function createTactics(ctx) {
       s.awaiting = true;
       setStatus(`${colorName(s.userColor)} to move`, 'Find the best move.', 'ask');
     }
+    dateSoon();
   }
 
   function playerMove(m) {
@@ -803,24 +804,47 @@ export function createTactics(ctx) {
   /** The saved puzzle behind the one on screen (the copy in your saved data). */
   const stored = () => getData().myPuzzles.find((x) => x.id === s.p.id);
 
+  const dated = (p) => `Played ${new Date(p.played).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} · `;
+
+  /** Fetch the games behind a set of game puzzles from chess.com, once, to save their moves and dates. */
+  const fetching = new Map();
+  function fetchGames(setId) {
+    if (!fetching.has(setId)) {
+      const slug = setId.replace(/^mistakes-/, '');
+      const c = getData().coach || {};
+      const user = c.username && c.username.toLowerCase().replace(/[^a-z0-9]+/g, '-') === slug ? c.username : slug;
+      fetching.set(setId, fillGameLines(getData().myPuzzles.filter((x) => x.setId === setId), user)
+        .then((n) => { if (n) persist(); })
+        .catch(() => fetching.delete(setId))); // try again next time
+    }
+    return fetching.get(setId);
+  }
+
+  /** Older game puzzles have no date saved: fetch it quietly and show it when it comes. */
+  function dateSoon() {
+    const p = s.p && s.p.gameMove && stored();
+    if (!p || p.played || p.gameLine || p.gameMissing) return;
+    const id = p.id;
+    fetchGames(p.setId).then(() => {
+      const q = stored();
+      if (!s || s.p.id !== id || !q || !q.played || /^Played /.test(s.p.meta)) return;
+      s.p.meta = dated(q) + s.p.meta;
+      if (!s.replay) renderPanel();
+    });
+  }
+
   async function startReplay() {
     let p = stored();
     if (!p) return;
     if (!p.gameLine) {
       s.replay = { loading: true, moves: [], i: 0 };
       renderPanel();
-      const slug = (s.p.setId || '').replace(/^mistakes-/, '');
-      const c = getData().coach || {};
-      const user = c.username && c.username.toLowerCase().replace(/[^a-z0-9]+/g, '-') === slug ? c.username : slug;
-      try {
-        const n = await fillGameLines(getData().myPuzzles.filter((x) => x.setId === s.p.setId), user);
-        if (n) persist();
-      } catch { /* shown below */ }
+      await fetchGames(p.setId);
       if (!s || !s.replay) return;
       p = stored();
       if (!p || !p.gameLine) { s.replay = null; setStatus("Couldn't find the game", "The game's moves couldn't be loaded from chess.com. Check your connection, or try again later.", 'bad'); return; }
     }
-    if (p.played && !/^Played /.test(s.p.meta)) s.p.meta = `Played ${new Date(p.played).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} · ${s.p.meta}`;
+    if (p.played && !/^Played /.test(s.p.meta)) s.p.meta = dated(p) + s.p.meta;
     s.replay = { moves: p.gameLine, i: 0 };
     replayShow();
   }

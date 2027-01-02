@@ -24,18 +24,20 @@ export function lineFromPgn(pgn, fen) {
 
 /**
  * Fill gameLine (and the date) for the puzzles in a set that lack it, from the player's chess.com
- * archives, newest month first, up to 12 months. Returns how many were filled.
+ * archives, newest month first, up to 12 months. Puzzles whose game isn't there get gameMissing.
+ * Returns how many puzzles changed.
  */
 export async function fillGameLines(puzzles, username) {
   const want = new Map();
-  for (const p of puzzles) if (!p.gameLine && /chess\.com\/game/.test(p.source || '')) want.set(p.source.replace(/\/+$/, ''), [...(want.get(p.source.replace(/\/+$/, '')) || []), p]);
+  for (const p of puzzles) if (!p.gameLine && !p.gameMissing && /chess\.com\/game/.test(p.source || '')) want.set(p.source.replace(/\/+$/, ''), [...(want.get(p.source.replace(/\/+$/, '')) || []), p]);
   if (!want.size || !username) return 0;
   const get = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
   const months = ((await get(`${API}${encodeURIComponent(username.toLowerCase())}/games/archives`)).archives || []).slice(-12).reverse();
   let filled = 0;
   for (const m of months) {
     if (!want.size) break;
-    const { games = [] } = await get(m);
+    let games = [];
+    try { ({ games = [] } = await get(m)); } catch { continue; } // skip a month that won't load
     for (const g of games) {
       const list = want.get(String(g.url || '').replace(/\/+$/, ''));
       if (!list || !g.pgn) continue;
@@ -46,7 +48,9 @@ export async function fillGameLines(puzzles, username) {
       want.delete(String(g.url).replace(/\/+$/, ''));
     }
   }
-  return filled;
+  // Games not in the last 12 months: note it, so they aren't looked for every time.
+  for (const list of want.values()) for (const p of list) p.gameMissing = true;
+  return filled + [...want.values()].flat().length;
 }
 
 /** "18... Bxg5 19. hxg5 Qxg5+" for moves (SAN) starting from fen. */
