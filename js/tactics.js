@@ -820,6 +820,7 @@ export function createTactics(ctx) {
       p = stored();
       if (!p || !p.gameLine) { s.replay = null; setStatus("Couldn't find the game", "The game's moves couldn't be loaded from chess.com. Check your connection, or try again later.", 'bad'); return; }
     }
+    if (p.played && !/^Played /.test(s.p.meta)) s.p.meta = `Played ${new Date(p.played).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} · ${s.p.meta}`;
     s.replay = { moves: p.gameLine, i: 0 };
     replayShow();
   }
