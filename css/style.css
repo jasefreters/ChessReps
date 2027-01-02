@@ -1460,3 +1460,16 @@ dialog.summary .row { margin-top: 14px; }
 .ps-summary { margin: 0 0 8px; font-size: 0.92rem; }
 .evalbar.replaying { visibility: hidden; }
 .dock-links { display: flex; gap: 8px; flex-wrap: wrap; } .dock-links .btn { min-height: 36px; }
+
+/* Blunder check results: one tint each, and a symbol so they don't rely on colour. */
+.sq.mark-scan-found::before { background: rgba(44, 160, 80, 0.5); }
+.sq.mark-scan-miss::before { box-shadow: inset 0 0 0 4px #d08a1a; background: rgba(208, 138, 26, 0.22); }
+.sq.mark-scan-no::before { background: rgba(110, 116, 124, 0.45); }
+.sq[class*="mark-scan-"]::after {
+  position: absolute; top: 3%; right: 4%; z-index: 2; pointer-events: none;
+  min-width: 1.45em; border-radius: 999px; text-align: center; color: #fff;
+  font: 800 clamp(10px, 2.8vw, 14px)/1.45 system-ui, sans-serif; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
+}
+.sq.mark-scan-found::after { content: '✓'; background: #2c7a47; }
+.sq.mark-scan-miss::after { content: '?'; background: #b86f0a; }
+.sq.mark-scan-no::after { content: '✗'; background: #6b7078; }

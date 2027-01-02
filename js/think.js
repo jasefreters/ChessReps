@@ -30,7 +30,7 @@ export const THINK = {
   plan: { name: 'Plan finder', text: 'A quiet position with no tactics. Three plans: pick the one Stockfish backs.' },
   defend: { name: 'Find the defence', text: "Puzzles in reverse: you're under attack and only one move holds. Find it." },
   count: { name: 'Count the trades', text: 'Pieces get taken on one square, back and forth. Who comes out ahead? Count it, then watch it play out.' },
-  scan: { name: 'Blunder check', text: 'Before you move, see everything: tap every square where a capture or a check can happen. Your side first, then both sides.' },
+  scan: { name: 'Blunder check', text: 'Before you move, see everything: tap each capture and check, on the piece or the square it lands on. Your side first, then both sides.' },
   knight: { name: 'Knight routes', text: "Take the knight to the marked square in the fewest moves, without landing where an enemy pawn can take it." },
   theirplan: { name: "What's their plan?", text: "Your opponent is about to move. Guess what they're planning, then watch the game to see if you were right." },
   strengths: { name: 'What works for you', text: 'Practise the choices you make best in your games: your best opening, trading, attacking and picking candidate moves.', page: true },
@@ -1042,6 +1042,8 @@ export function createThink(ctx) {
     boards = [b];
     b.setOrientation(item.turn);
     b.setGame(new Chess(item.fen));
+    b.lastMove = null; // one less colour: the last move doesn't matter here
+    b.render();
     scanPanel();
     s.tick = setInterval(() => {
       if (!s || s.item.checked) return;
@@ -1062,22 +1064,36 @@ export function createThink(ctx) {
     if (n) n.textContent = it.picked.size;
   }
 
+  /** Each capture or check once (a pawn that can promote four ways is one move). */
+  const scanMoves = (it) => {
+    const seen = new Map();
+    for (const m of [...it.targets.values()].flat()) if (!seen.has(m.from + m.to)) seen.set(m.from + m.to, m);
+    return [...seen.values()];
+  };
+  const PIECE = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen' };
+  const saySan = (m) => `${m.san}${m.captured ? ` takes a ${PIECE[m.captured]}` : ''}${/#/.test(m.san) ? ', mate' : /\+/.test(m.san) ? (m.captured ? ', check' : ' gives check') : ''}`;
+
   function checkScan() {
     const it = s.item;
     it.checked = true;
     clearInterval(s.tick);
     const b = boards[0];
     b.marks = {};
-    let right = 0;
-    let wrong = 0;
-    for (const sq of it.targets.keys()) { if (it.picked.has(sq)) { right++; b.marks[sq] = 'good'; } else b.marks[sq] = 'miss'; }
-    for (const sq of it.picked) if (!it.targets.has(sq)) { wrong++; b.marks[sq] = 'bad'; }
-    b.setArrows([...it.targets.values()].flat().slice(0, 14).map((m) => ({ from: m.from, to: m.to, kind: m.color === it.turn ? 'main' : 'answer' })));
+    // Tapping either end of a capture or check finds it: the piece, or the square it lands on.
+    const moves = scanMoves(it);
+    const found = moves.filter((m) => it.picked.has(m.from) || it.picked.has(m.to));
+    const missed = moves.filter((m) => !found.includes(m));
+    const ends = new Set(moves.flatMap((m) => [m.from, m.to]));
+    const wrong = [...it.picked].filter((sq) => !ends.has(sq));
+    for (const m of missed) b.marks[m.to] = 'scan-miss';
+    for (const m of found) { b.marks[m.to] = 'scan-found'; if (it.picked.has(m.from)) b.marks[m.from] = 'scan-found'; }
+    for (const sq of wrong) b.marks[sq] = 'scan-no';
+    b.setArrows(missed.slice(0, 10).map((m) => ({ from: m.from, to: m.to, kind: m.color === it.turn ? 'main' : 'answer' })));
     b.render();
-    const ok = right === it.targets.size && !wrong;
+    const ok = !missed.length && !wrong.length;
     s.tried++;
     if (ok) s.right++;
-    it.result = { ok, right, missed: it.targets.size - right, wrong };
+    it.result = { ok, found, missed, wrong: wrong.length, total: moves.length };
     score('scan', ok);
     scanPanel();
   }
@@ -1087,14 +1103,22 @@ export function createThink(ctx) {
     const L = SCAN[level('scan')];
     let body;
     if (!it.checked) {
-      body = status('ask', `${colorName(it.turn)} to move. ${L.both ? 'Both sides' : 'Your side only'}`, `Tap every square where ${L.both ? 'either side' : colorName(it.turn)} can capture something or give check. Tap again to undo.`)
+      body = status('ask', `${colorName(it.turn)} to move. ${L.both ? 'Both sides' : 'Your side only'}`, `Find every capture and check for ${L.both ? 'either side' : colorName(it.turn)}: tap the piece or the square it lands on. Tap again to undo.`)
         + `<div class="bar drill-clock" aria-hidden="true"><span id="tk-scan-bar" style="width:${(it.left / L.secs) * 100}%"></span></div>`
         + `<p class="tk-clock"><span id="tk-scan-n">${it.picked.size}</span> tapped · <span id="tk-scan-left">${it.left}s</span> left</p>`
         + '<div class="row dock-actions"><button class="btn primary" type="button" data-tk="scan-check">Check</button></div>';
     } else {
       const r = it.result;
-      body = status(r.ok ? 'good' : 'bad', r.ok ? `All ${it.targets.size} found` : `${r.right} of ${it.targets.size} found${r.wrong ? `, ${r.wrong} wrong` : ''}`,
-        `Green: found. Orange: missed. Red: nothing happens there.${L.both ? ' Blue arrows are your moves, red are theirs.' : ''} In a game, this is the 10-second check before every move.`) + nextBtn();
+      const all = r.found.length === r.total;
+      const head = all ? (r.total === 1 ? 'Found it' : r.total === 2 ? 'Found both' : `All ${r.total} found`) : `${r.found.length} of ${r.total} found`;
+      const side = (m) => (L.both && m.color !== it.turn ? ' (theirs)' : '');
+      const list = (ms) => ms.map((m) => saySan(m) + side(m)).join(', ');
+      const text = [
+        r.found.length ? `✓ ${list(r.found)}.` : '',
+        r.missed.length ? `? Missed: ${list(r.missed)}.` : '',
+        r.wrong ? `✗ ${r.wrong === 1 ? 'One tap' : `${r.wrong} taps`} on nothing.` : '',
+      ].filter(Boolean).join(' ');
+      body = status(r.ok ? 'good' : 'bad', r.wrong ? `${head}, ${r.wrong} wrong` : head, text) + nextBtn();
     }
     panel(body);
   }
