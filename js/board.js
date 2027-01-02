@@ -78,7 +78,11 @@ export class Board {
     this.promo = document.createElement('div');
     this.promo.className = 'board-promo';
     this.promo.hidden = true;
-    el.append(this.grid, this.svg, this.promo);
+    this.note = document.createElement('div');
+    this.note.className = 'board-note';
+    this.note.setAttribute('role', 'status');
+    this.note.hidden = true;
+    el.append(this.grid, this.svg, this.promo, this.note);
     // Taken pieces above and below the board (opts.captures), in strips next to the board element.
     if (opts.captures && el.parentElement) {
       const strip = (where) => {
@@ -202,6 +206,9 @@ export class Board {
   render() {
     this.renderCaptures();
     const dests = new Set(this.legalFrom(this.selected).map((m) => m.to));
+    // The king in check glows red, as on any chess site.
+    let checked = null;
+    try { if (this.game && this.game.inCheck()) checked = Object.keys(this.pieces).find((q) => this.pieces[q] === `${this.game.turn()}K`) || null; } catch { checked = null; }
     for (let i = 0; i < 64; i++) {
       const sq = this.squareAt(i);
       const d = this.squares[i];
@@ -212,6 +219,7 @@ export class Board {
       if (sq === this.selected) cls += ' selected';
       if (dests.has(sq) && !this.opts.noDests) cls += this.pieces[sq] ? ' dest capture' : ' dest';
       if (this.marks[sq]) cls += ' mark-' + this.marks[sq];
+      if (sq === checked) cls += ' in-check';
       if (this.lit.includes(sq)) cls += ' ps-lit';
       d.className = cls;
       d.dataset.square = sq;
@@ -287,6 +295,7 @@ export class Board {
     }
     if (this.canMovePiece(sq)) {
       e.preventDefault();
+      if (!this.legalFrom(sq).length && this.game && this.game.inCheck()) this.showNote("You're in check: move the king, block the check or take the checking piece.");
       const wasSelected = this.selected === sq;
       this.selected = sq;
       this.drag = { from: sq, x: e.clientX, y: e.clientY, active: false, wasSelected, id: e.pointerId };
@@ -340,6 +349,14 @@ export class Board {
     this.drag = null;
     this.removeGhost();
     this.render();
+  }
+
+  /** A short message over the board for a few seconds. */
+  showNote(text) {
+    this.note.textContent = text;
+    this.note.hidden = false;
+    clearTimeout(this.noteTimer);
+    this.noteTimer = setTimeout(() => { this.note.hidden = true; }, 2600);
   }
 
   removeGhost() {

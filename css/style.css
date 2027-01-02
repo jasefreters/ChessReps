@@ -1487,3 +1487,12 @@ dialog.summary .row { margin-top: 14px; }
   .qb-long { display: none; }
   .qb-short { display: inline; }
 }
+
+/* A king in check, and a short note over the board (e.g. trying to move another piece while in check). */
+.sq.in-check { background-image: radial-gradient(circle, rgba(230, 40, 30, 0.9) 0%, rgba(230, 40, 30, 0.5) 40%, rgba(230, 40, 30, 0) 72%); }
+.board-note {
+  position: absolute; left: 6%; right: 6%; top: 50%; transform: translateY(-50%); z-index: 6; pointer-events: none;
+  padding: 10px 14px; border-radius: 10px; text-align: center; font-weight: 600; line-height: 1.35;
+  color: #fff; background: rgba(30, 32, 36, 0.92); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+.board-note[hidden] { display: none; }
