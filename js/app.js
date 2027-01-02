@@ -1,3 +1,4 @@
+import { tabbed } from './tabs.js';
 import { Chess } from './chesslib.js';
 import { Board } from './board.js';
 import { whyText } from './why.js';
@@ -371,7 +372,7 @@ function renderHome() {
   let sub;
   if (!rows.length) {
     headline = 'Start your first repertoire';
-    sub = 'Create one below, then add moves on the board or paste a PGN.';
+    sub = 'Pick a ready-made one, or make your own in the New tab, then add moves on the board or paste a PGN.';
   } else if (due) {
     headline = `${plural(due, 'move')} to review`;
     sub = newLines ? `Plus ${plural(newLines, 'new line')} to learn.` : 'Review them before they slip.';
@@ -396,9 +397,12 @@ function renderHome() {
     </div>
     ${backupCard()}
 
-    <h2 class="section-title">Repertoires</h2>
+    ${tabbed('home', [
+      { id: 'mine', label: 'My repertoires', html: `
     ${rows.length ? `<ul class="rep-list">${rows.map(repRow).join('')}</ul>` : '<p class="empty">No repertoires yet.</p>'}
 
+` },
+      { id: 'ready', label: 'Ready-made', html: `
     <div class="section-head">
       <h2 class="section-title">Ready-made repertoires</h2>
       <p class="hint">Built from the Lichess opening library: one move for you in every position, the one with the most theory behind it, and every reply your opponent might try. New lines added later can be pulled in without losing progress.</p>
@@ -413,7 +417,8 @@ function renderHome() {
       ? `<ul class="rep-list" id="custom-list">${CUSTOM.map(customRow).join('')}</ul>`
       : '<p class="empty">No custom repertoires yet.</p>'}
 
-    <div class="home-tools">
+` },
+      { id: 'new', label: 'New', html: `<div class="home-tools">
       <form id="new-rep-form" class="card form" autocomplete="off">
         <h2>New repertoire</h2>
         ${pickerHtml('nr', 'Start from a named opening (optional)')}
@@ -436,6 +441,8 @@ function renderHome() {
         </div>
       </form>
 
+</div>` },
+      { id: 'settings', label: 'Settings', html: `<div class="home-tools">
       <div class="card settings">
         <h2>Settings</h2>
         <h3>Install on this device</h3>
@@ -456,7 +463,8 @@ function renderHome() {
         </div>` : ''}
         <p class="form-msg" id="backup-msg" role="status"></p>
       </div>
-    </div>
+    </div>` },
+    ])}
   </section>`;
   fillPresets();
 }

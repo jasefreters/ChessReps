@@ -1,3 +1,4 @@
+import { tabbed } from './tabs.js';
 // Your progress: streak and a 12-week calendar, the puzzle rating you're working at,
 // first-try rate by weakness (then and now), openings learned, endgames won and milestones.
 // Everything comes from what's saved in this browser (data.history, puzzle results, repertoires, drills).
@@ -270,18 +271,23 @@ export function progressHtml(data, esc) {
   return `
   <section class="progress" id="progress" aria-labelledby="pg-title">
     <h2 class="section-title" id="pg-title">Your progress</h2>
-    <div class="pg-grid">
+    ${tabbed('progress', [
+      { id: 'week', label: 'This week', html: `<div class="pg-grid">
       <div class="card pg-card pg-wide wk-card">
         <div class="wk-head"><h3 class="label">Your week</h3><div class="row"><a class="btn small ghost" href="#league">Mates league</a><button class="btn small" type="button" data-act="share-week">Share my week</button></div></div>
         ${weekReport(data).html}
       </div>
-      ${monthCardHtml(data)}
       <div class="card pg-card pg-wide streak-card">
         <p class="pg-streak"><strong>${st.current ? `🔥 ${st.current}-day streak` : 'No streak yet: train today to start one'}</strong>
           <span class="hint">best ${st.best} · ${st.days} day${st.days === 1 ? '' : 's'} trained</span></p>
         ${daysRowHtml(hist)}
         <p class="hint">Tap a day to see what you did.</p>
       </div>
+    </div>` },
+      { id: 'month', label: 'Month', html: `<div class="pg-grid">
+      ${monthCardHtml(data)}
+    </div>` },
+      { id: 'weak', label: 'Weak spots', html: `<div class="pg-grid">
       <div class="card pg-card">
         <h3 class="label">Puzzle rating you're working at</h3>
         ${ratingHtml(hist, data)}
@@ -294,6 +300,8 @@ export function progressHtml(data, esc) {
         <h3 class="label">Weak spots: then and now</h3>
         ${weakHtml(hist)}
       </div>
+    </div>` },
+      { id: 'records', label: 'Records', html: `<div class="pg-grid">
       <div class="card pg-card">
         <h3 class="label">Openings learned</h3>
         ${ops.length ? `<ul class="pg-bars">${ops.map((o) => `<li>
@@ -314,7 +322,8 @@ export function progressHtml(data, esc) {
         <h3 class="label">Milestones</h3>
         <ul class="pg-badges">${MILESTONES.map((m) => `<li class="${got[m.id] ? 'on' : ''}"><span aria-hidden="true">${got[m.id] ? '🏅' : '○'}</span> ${esc(m.name)}${got[m.id] ? `<span class="visually-hidden"> (earned)</span>` : ''}</li>`).join('')}</ul>
       </div>
-    </div>
+    </div>` },
+    ])}
   </section>`;
 }
 

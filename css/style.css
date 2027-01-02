@@ -1418,3 +1418,37 @@ dialog.summary .row { margin-top: 14px; }
 .look-form input { width: 100%; font: inherit; font-size: 0.85rem; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: inherit; }
 .lg-look { white-space: nowrap; font-weight: 600; }
 .op-card.op-optional { border-style: dashed; background: transparent; }
+
+/* ---------- thinking games: question and answers pinned under the board on phones */
+.tk-mini { display: none; }
+.tk-how summary { cursor: pointer; color: var(--muted); font-size: 0.88rem; }
+.tk-how[open] summary { margin-bottom: 6px; }
+@media (max-width: 860px) {
+  /* The board keeps the full width; the pinned box gets the rest of the screen and scrolls inside if it must. */
+  body:has(.tk-dock) { --dock-h: max(210px, calc(100svh - var(--top-h) - min(100vw - 32px, 560px) - 92px)); }
+  .tk-dock { height: var(--dock-h); overflow-y: auto; overscroll-behavior: contain; align-content: start; }
+  .tk-dock .tk-plan { display: block; padding: 7px 12px; min-height: 0; }
+  .tk-dock .tk-plan .tk-plan-val, .tk-dock .tk-plan .tk-why { display: block; margin: 2px 0 0; }
+  .tk-dock .tk-plan strong { font-size: 0.95rem; }
+  .tk-dock .tk-plan span { display: inline; margin-left: 6px; font-size: 0.85rem; }
+  #tk-panel > .back, #tk-panel > .panel-head { display: none; }
+  .tk-mini { display: flex; align-items: baseline; gap: 10px; margin: 0; font-size: 0.9rem; }
+  .tk-mini a { position: relative; font-weight: 700; text-decoration: none; color: var(--accent); }
+  .tk-mini a::after { content: ''; position: absolute; inset: -12px -14px; }
+  .tk-mini span { margin-left: auto; color: var(--muted); font: 600 0.78rem/1.6 var(--font-mono); white-space: nowrap; }
+  .tk-dock .status-text { -webkit-line-clamp: unset; display: block; }
+  .tk-dock .tk-rank { font-size: 0.88rem; }
+  .tk-how { margin-top: 4px; }
+}
+
+/* ---------- tabs on the long pages */
+.tabbed { display: grid; gap: 18px; min-width: 0; }
+.tabbar { position: sticky; top: var(--top-h, 58px); z-index: 20; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; padding: 4px; margin-inline: -4px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.tabbar::-webkit-scrollbar { display: none; }
+.tab { flex: 0 0 auto; min-height: 44px; padding: 0 14px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--muted); font: inherit; font-weight: 600; font-size: 0.95rem; cursor: pointer; white-space: nowrap; }
+.tab:hover { color: var(--ink); }
+.tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+.tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }
+.tab-panel { display: grid; gap: 18px; min-width: 0; }
+.tab-panel[hidden] { display: none; }
+@media (max-width: 860px) { .tab { padding: 0 11px; font-size: 0.9rem; } }

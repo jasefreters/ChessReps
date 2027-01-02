@@ -1,6 +1,6 @@
 // Thinking games: training how you look at a position, not just tactics.
 //   What's the threat?     before your move, play the move your opponent is threatening
-//   Who's winning?         two positions: which one is better for White (or Black)? They get closer as you improve
+//   Who's winning?         one position: is White or Black better? The lead gets smaller as you improve
 //   Good move or blunder?  judge one move, ✓ or ✗
 //   Blindfold boards       look, the pieces vanish, answer questions about the position
 //   Guess the move         play through a strong player's game, guessing their moves
@@ -23,7 +23,7 @@ import { explainMove } from './why.js';
 
 export const THINK = {
   threat: { name: "What's the threat?", text: "Before every move, ask what your opponent wants. Play the move they're threatening, then see Stockfish's answer to it." },
-  winning: { name: "Who's winning?", text: 'Two positions: pick the one that is better for the side named. They get closer together as you get them right.' },
+  winning: { name: "Who's winning?", text: 'One position: say whether White or Black is better. The lead gets smaller as you get them right.' },
   judge: { name: 'Good move or blunder?', text: "One move, one question: good or blunder? Check a move before you play it, the habit that saves games." },
   blind: { name: 'Blindfold boards', text: 'Study a position, then the pieces vanish. Answer questions about it from memory. Builds the board vision that stops blunders.' },
   guess: { name: 'Guess the move', text: "Play through a strong player's game from their side. Match their move or find one just as good." },
@@ -60,7 +60,7 @@ const san = (fen, u) => { try { return new Chess(fen).move(uci(u)).san; } catch 
 
 /** Max level for each game; you go up after 3 right in a row and down after 2 wrong in a row. */
 const MAX = { threat: 3, winning: 7, judge: 3, blind: 5, guess: 1, plan: 2, defend: 2, count: 5, race: 5, scan: 3, knight: 4, theirplan: 1, daily: 1, wopen: 3, wtrade: 3, wattack: 3, wcand: 3 };
-const GAPS = [0, 700, 450, 300, 200, 130, 80, 50]; // Who's winning: the smallest gap at each level (centipawns)
+const GAPS = [0, 450, 300, 200, 130, 80, 50, 30]; // Who's winning: the smallest lead at each level (centipawns)
 const BLIND = [null, { n: 7, secs: 10 }, { n: 10, secs: 8 }, { n: 14, secs: 7 }, { n: 20, secs: 6 }, { n: 32, secs: 5 }];
 
 let dataPromise = null;
@@ -176,8 +176,11 @@ export function createThink(ctx) {
         <h2 class="panel-title">${esc(s.kind === 'daily' ? "Today's puzzle" : THINK[s.kind].name)}</h2>
         <p class="meta" ${s.kind === 'daily' ? 'hidden' : ''}>${MAX[s.kind] > 1 ? `<span>Level ${level(s.kind)} of ${MAX[s.kind]}</span>` : ''}<span>${s.right} of ${s.tried} right this time</span>${r.tried ? `<span>${r.right || 0} of ${r.tried} all time</span>` : ''}</p>
       </div>
-      ${withRank(body)}
-      <p class="hint">${esc(THINK[s.kind].text)}</p>`;
+      <div class="dock tk-dock">
+        <p class="tk-mini"><a href="${THINK[s.kind].back || '#drills'}" aria-label="Back">←</a><strong>${esc(s.kind === 'daily' ? "Today's puzzle" : THINK[s.kind].name)}</strong><span>${MAX[s.kind] > 1 ? `Level ${level(s.kind)}/${MAX[s.kind]} · ` : ''}${s.right}/${s.tried} right</span></p>
+        ${withRank(body)}
+        <details class="tk-how"><summary>How it works</summary><p class="hint">${esc(THINK[s.kind].text)}</p></details>
+      </div>`;
   }
 
   // ------------------------------------------------------------ where your move ranks
@@ -228,7 +231,7 @@ export function createThink(ctx) {
     const my = token;
     if (!THINK[kind]) return false;
     if (kind === 'strengths') { renderStrengths(); return true; }
-    layout(kind === 'winning');
+    layout();
     const p = document.getElementById('tk-panel');
     p.innerHTML = '<p class="loading">Setting up…</p>';
     let data;
@@ -341,49 +344,54 @@ export function createThink(ctx) {
   // ------------------------------------------------------------ Who's winning?
 
   function nextWinning() {
+    // One position: is White or Black better? Level 1 is a big lead (7+ pawns); level 7 just half a pawn.
     const L = level('winning');
     const lo = GAPS[L];
     const hi = L === 1 ? 2400 : GAPS[L - 1] + 40;
-    const pool = s.data.pos.filter((p) => Math.abs(p.s) <= (L <= 2 ? 1400 : 900));
     const ws = (p) => (p.turn === 'w' ? p.s : -p.s);
-    let a; let b;
-    for (let tries = 0; tries < 400; tries++) {
-      a = pick(pool);
-      b = pick(pool);
-      const gap = Math.abs(ws(a) - ws(b));
-      if (a !== b && gap >= lo && gap <= hi && !s.seen.has(a.fen) && !s.seen.has(b.fen)) break;
-    }
-    s.seen.add(a.fen);
-    s.seen.add(b.fen);
-    const side = Math.random() < 0.5 ? 'w' : 'b';
-    const val = (p) => (side === 'w' ? ws(p) : -ws(p));
-    s.item = { pair: [a, b], side, vals: [val(a), val(b)], correct: val(a) > val(b) ? 0 : 1 };
+    // Levels 1–3: the material count points the right way. From level 4 the lead can come from a tactic
+    // waiting to happen, the kings or active pieces.
+    const mat = (p) => (p.mat ??= (() => { let d = 0; for (const row of new Chess(p.fen).board()) for (const x of row) if (x) d += (x.color === 'w' ? 1 : -1) * V[x.type]; return d; })());
+    const range = s.data.pos.filter((p) => Math.abs(ws(p)) >= lo && Math.abs(ws(p)) <= hi);
+    const agrees = range.filter((p) => mat(p) !== 0 && (mat(p) > 0) === (ws(p) > 0));
+    const notAgainst = range.filter((p) => mat(p) === 0 || (mat(p) > 0) === (ws(p) > 0));
+    const pool = L > 3 ? range : agrees.length >= 10 ? agrees : notAgainst;
+    const p = pick(fresh(pool.length ? pool : s.data.pos));
+    s.seen.add(p.fen);
+    s.item = { p, ws: ws(p), correct: ws(p) > 0 ? 'w' : 'b' };
     s.answered = false;
-    boards = [new Board(document.getElementById('board')), new Board(document.getElementById('board2'))];
-    s.item.pair.forEach((p, i) => { boards[i].setOrientation('w'); boards[i].setGame(new Chess(p.fen)); });
+    const b = new Board(document.getElementById('board'));
+    boards = [b];
+    b.setOrientation('w');
+    b.setGame(new Chess(p.fen));
     winningPanel();
   }
 
   function winningPanel(choice = null) {
     const it = s.item;
-    const caps = [0, 1].map((i) => document.getElementById(`cap-${i}`));
-    caps.forEach((cap, i) => {
-      const p = it.pair[i];
-      cap.innerHTML = choice === null
-        ? `<span>${i ? 'Right' : 'Left'} · ${colorName(p.turn)} to move</span><button class="btn ${i ? '' : ''}" type="button" data-tk="win-pick" data-i="${i}">This one</button>`
-        : `<span><strong>${fmt(it.vals[i])}</strong> for ${colorName(it.side)}${i === it.correct ? ' ✓' : ''}</span><span class="hint">${esc(materialText(p.fen))} · ${colorName(p.turn)} to move</span>`;
-      cap.classList.toggle('right', choice !== null && i === it.correct);
-    });
+    const L = level('winning');
     let body;
     if (choice === null) {
-      body = status('ask', `Which position is better for ${colorName(it.side)}?`, `Count the material, then look at king safety, active pieces and who is to move. Level ${level('winning')}: the two are at least ${(GAPS[level('winning')] / 100).toFixed(1)} pawns apart.`);
+      body = status('ask', `${colorName(it.p.turn)} to move. Who's winning?`, `Count the material, then king safety and active pieces. Level ${L}: one side is at least ${(GAPS[L] / 100).toFixed(1)} pawns ahead.`)
+        + `<div class="row dock-actions"><button class="btn" type="button" data-tk="win-pick" data-c="w">White</button><button class="btn" type="button" data-tk="win-pick" data-c="b">Black</button></div>`;
     } else {
       const ok = choice === it.correct;
-      const gap = Math.abs(it.vals[0] - it.vals[1]);
-      body = status(ok ? 'good' : 'bad', ok ? 'Right' : 'Not this time',
-        `Stockfish rates the ${it.correct ? 'right' : 'left'} position better for ${colorName(it.side)}, by ${(gap / 100).toFixed(1)} pawns. ${it.pair.some((p) => p.turn !== it.side) ? 'Remember who is to move: a capture waiting to happen counts.' : ''}`) + nextBtn();
+      const best = it.p.best ? san(it.p.fen, it.p.best) : '';
+      const lead = Math.abs(it.ws) >= 2900 ? 'has a forced mate' : `is ${(Math.abs(it.ws) / 100).toFixed(1)} pawns better`;
+      body = status(ok ? 'good' : 'bad', ok ? `Right: ${colorName(it.correct)}` : `Not this time: ${colorName(it.correct)}`,
+        `Stockfish says ${colorName(it.correct)} ${lead}. ${esc(materialText(it.p.fen))}.${best ? ` Best move: ${esc(best)}.` : ''}${materialWins(it) ? '' : ' Material alone misleads here: look at the king and the active pieces.'}`)
+        + nextBtn();
+      if (it.p.best) boards[0].setArrows([{ ...uci(it.p.best), kind: 'learn' }]);
     }
     panel(body);
+  }
+
+  /** Whether counting material points the right way. */
+  function materialWins(it) {
+    const c = new Chess(it.p.fen);
+    let d = 0;
+    for (const row of c.board()) for (const x of row) if (x) d += (x.color === 'w' ? 1 : -1) * V[x.type];
+    return d === 0 || (d > 0) === (it.ws > 0);
   }
 
   // ------------------------------------------------------------ Good move or blunder?
@@ -1687,13 +1695,13 @@ export function createThink(ctx) {
     if (act === 'next') return next();
     if (act === 'reveal' && s.kind === 'threat' && !s.answered && !s.checking) return finishThreat({ ok: false, shown: true });
     if (act === 'win-pick' && s.kind === 'winning' && !s.answered) {
-      const i = Number(el.dataset.i);
+      const c = el.dataset.c;
       s.answered = true;
       s.tried++;
-      const ok = i === s.item.correct;
+      const ok = c === s.item.correct;
       if (ok) s.right++;
       score('winning', ok);
-      return winningPanel(i);
+      return winningPanel(c);
     }
     if (act === 'judge' && s.kind === 'judge' && !s.answered) {
       s.answered = true;

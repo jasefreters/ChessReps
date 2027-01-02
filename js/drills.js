@@ -1,3 +1,4 @@
+import { tabbed } from './tabs.js';
 // Drills: training that isn't puzzles.
 //   Line spotter     tap every pinned piece, against the clock
 //   Fork finder      tap every square where the side to move has a safe fork
@@ -191,26 +192,25 @@ export function createDrills(ctx) {
         <h1>Train the habits puzzles don't</h1>
         <p class="sub">Every drill and thinking game. My Coach picks the ones for you each day; these are here whenever you want more.</p>
       </div></div>
-      <a class="theme-card works-card" href="#drill-strengths"><strong>💪 What works for you</strong><span>${esc(THINK.strengths.text)}</span></a>
-      <form class="card look-form" id="look-form">
+      ${tabbed('drills', [
+        ['openings', 'Openings', 'Play your repertoire into a real game.', [['spar', DRILLS.spar]]],
+        ['tactics', 'Tactics', 'See pins, forks and loose pieces at a glance.', [['lines', DRILLS.lines], ['forks', DRILLS.forks], ...['scan', 'threat', 'defend', 'count', 'knight'].map((k) => [k, THINK[k]])]],
+        ['endgames', 'Endgames', 'Finish off the games you should win.', [['convert', DRILLS.convert], ['endgames', DRILLS.endgames], ['race', THINK.race]]],
+        ['thinking', 'Thinking', 'Train how you look at a position: who is better, which plan, what comes next.', Object.entries(THINK).filter(([k, x]) => !x.hidden && !x.page && !['scan', 'threat', 'defend', 'count', 'knight', 'race'].includes(k))],
+      ].map(([id, title, sub, list]) => ({ id, label: title, html: `
+      ${id === 'thinking' ? `<a class="theme-card works-card" href="#drill-strengths"><strong>💪 What works for you</strong><span>${esc(THINK.strengths.text)}</span></a>` : ''}
+      <p class="hint">${sub}</p>
+      <ul class="theme-grid drill-grid">${list.filter(([, x]) => x).map(([k, x]) => `
+        <li><a class="theme-card" href="#drill-${k}"><strong>${esc(x.name)}</strong><span>${esc(x.text)}</span><span class="hint">${esc(best[k])}</span></a></li>`).join('')}
+      </ul>
+      ${id === 'thinking' ? `<form class="card look-form" id="look-form">
         <h2 class="label">Middlegame look</h2>
         <p class="hint">Paste any position (FEN) to see the strength of each piece and Stockfish's top 3 moves, each with the reasons why.</p>
         <label class="visually-hidden" for="look-fen">FEN</label>
         <input id="look-fen" name="fen" autocomplete="off" spellcheck="false" placeholder="r1bq1rk1/pp2bppp/2n1pn2/8/3P4/2NB1N2/PP3PPP/R1BQR1K1 w - - 6 11">
         <div class="row"><button class="btn primary" type="submit">Look at it</button><a class="btn ghost" href="${lookHref('r1bq1rk1/pp2bppp/2n1pn2/8/3P4/2NB1N2/PP3PPP/R1BQR1K1 w - - 6 11')}">Try an example</a></div>
         <p class="form-msg" role="status"></p>
-      </form>
-      ${[
-        ['Openings', 'Play your repertoire into a real game.', [['spar', DRILLS.spar]]],
-        ['Tactics', 'See pins, forks and loose pieces at a glance.', [['lines', DRILLS.lines], ['forks', DRILLS.forks], ...['scan', 'threat', 'defend', 'count', 'knight'].map((k) => [k, THINK[k]])]],
-        ['Endgames', 'Finish off the games you should win.', [['convert', DRILLS.convert], ['endgames', DRILLS.endgames], ['race', THINK.race]]],
-        ['Thinking', 'Train how you look at a position: who is better, which plan, what comes next.', Object.entries(THINK).filter(([k, x]) => !x.hidden && !x.page && !['scan', 'threat', 'defend', 'count', 'knight', 'race'].includes(k))],
-      ].map(([title, sub, list]) => `
-      <h2 class="section-title tk-title">${title}</h2>
-      <p class="hint">${sub}</p>
-      <ul class="theme-grid drill-grid">${list.filter(([, x]) => x).map(([id, x]) => `
-        <li><a class="theme-card" href="#drill-${id}"><strong>${esc(x.name)}</strong><span>${esc(x.text)}</span><span class="hint">${esc(best[id])}</span></a></li>`).join('')}
-      </ul>`).join('')}
+      </form>` : ''}` })))}
       <p class="hint">Positions from the Lichess puzzle database (public domain) and, for Win it from here, from your own games once My Coach has scanned them.</p>
     </section>`;
   }

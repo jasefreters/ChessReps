@@ -125,10 +125,16 @@ you miss come back sooner.
   What's the threat?, with a countdown bar. When time's up you finish the
   one you're on.
 - **Thinking games** (Drills, `js/think.js`, data in `data/think.json`):
-  What's the threat?, Who's winning? (the two positions get closer as you
-  improve), Good move or blunder?, Blindfold boards, Guess the move (60
+  What's the threat?, Who's winning? (one position, White or Black; the lead
+  gets smaller as you improve, and levels 1–3 use positions where the
+  material count points the right way), Good move or blunder?, Blindfold boards, Guess the move (60
   strong Lichess games) and Plan finder. Each has levels: up after 3 right in
-  a row, down after 2 wrong. Scores in `drills.<game>`.
+  a row, down after 2 wrong. Scores in `drills.<game>`. On phones the
+  question and answers are pinned under the board (`.tk-dock`), with the
+  instructions behind "How it works".
+- **Tabs** (`js/tabs.js`) on Coach, Drills, Tactics, Repertoires and Your
+  progress. Each page remembers its last tab (key `book-moves:tabs`, apart
+  from your saved work); links such as `#coach-lastgame` open the right tab.
   The Coach plan adds two of them each week, picked from the kinds of
   mistakes in your games (or the weaknesses chosen in a manual plan), plus
   Blunder check (first choice when you move too fast or leave pieces

@@ -1,3 +1,4 @@
+import { tabbed, reveal } from './tabs.js';
 // My Coach: a training program built from a player's own games.
 // Games come from chess.com's public API (just a username, no sign-in) or an
 // uploaded PGN file. Everything is worked out in the browser; only a summary
@@ -480,7 +481,7 @@ export function createCoach(ctx) {
     };
     const puz = (n) => ({ text: `Solve ${n} puzzles`, sub: `Level ${lvlNum} · ${lvl.name}`, href: `#puzzles-${lvl.id}`, track: { key: `puzzles:${lvl.id}`, n }, mins: n });
     const mist = (n) => (inp.mistakes ? { text: `Solve ${n} puzzles from your games`, sub: 'your own mistakes', href: `#puzzles-set-${inp.mistakes}`, track: { key: `puzzles:set-${inp.mistakes}`, n }, mins: n }
-      : inp.manual ? puz(n * 2) : { text: 'Scan your games for mistakes', sub: 'turns them into puzzles (below)', href: '#coach-mistakes', mins: 2 });
+      : inp.manual ? puz(n * 2) : { text: 'Scan your games for mistakes', sub: 'turns them into puzzles (in Your games)', href: '#coach-mistakes', mins: 2 });
     // Ticks off once the game is added (PGN or FEN) and Stockfish has checked it.
     const play = () => ({ text: `Play a ${inp.playName} game, then add it`, sub: 'paste the PGN or FEN: Stockfish checks it and your plan adjusts', href: '#coach-lastgame', track: { key: 'coach:game', n: 1 }, mins: 30 });
     const works = { text: 'What works for you: 5 choices', sub: 'practise the decisions you already make well', href: '#drill-strengths', track: { key: 'think:works', n: 5 }, mins: 6 };
@@ -731,9 +732,7 @@ export function createCoach(ctx) {
         <h2 class="section-title" id="extras-title">Extra for you today <span class="hint">· optional</span></h2>
         <p class="hint">Picked from your stats. Do any of these once today's plan is done, or skip them.</p>
         <ul class="extras-list">${items.map((x) => `<li><a class="extra" href="${esc(x.href)}"><strong>${esc(x.text)}</strong><span>${esc(x.why)}</span></a></li>`).join('')}</ul>
-      </section>
-      ${lastGameHtml()}
-      ${leaksHtml()}`;
+      </section>`;
   }
 
   function aboutHtml(inp, manual, extra = '') {
@@ -1337,7 +1336,7 @@ export function createCoach(ctx) {
     else if (c.report) renderReport();
     else return renderStart();
     // Links from the plan ("#coach-openings") jump to that part of the page.
-    if (hash.startsWith('coach-')) setTimeout(() => document.getElementById(hash)?.scrollIntoView({ block: 'start' }), 60);
+    if (hash.startsWith('coach-')) setTimeout(() => reveal(hash), 60);
   }
 
   function renderStart(error = '') {
@@ -1630,14 +1629,12 @@ Keep it in plain words and only use figures from my games.`;
           <button class="btn small" type="button" data-coach="manual-form" data-edit="1">Edit plan</button>
           ${c.report ? '<button class="btn small ghost" type="button" data-coach="use-report">Switch to my chess.com plan</button>' : '<button class="btn small ghost" type="button" data-coach="change">Use a chess.com username instead</button>'}
         </div>`)}
-      ${planHtml(plan, true)}
-      ${extrasHtml(plan, inp)}
-      ${goalHtml()}
-      ${progressSummaryHtml(getData())}
-      ${backupCard()}
-      <p class="more-drills"><a class="btn" href="#drills">More drills and thinking games →</a></p>
-      ${claudeHtml(c.username)}
-      <p class="hint">Saved in this browser only.</p>
+      ${tabbed('coach', [
+        { id: 'today', label: 'Today', html: `${planHtml(plan, true)}${extrasHtml(plan, inp)}` },
+        { id: 'add', label: 'Add a game', html: `${lastGameHtml()}${goalHtml()}` },
+        { id: 'progress', label: 'Progress', html: `${progressSummaryHtml(getData())}${backupCard()}<p class="more-drills"><a class="btn" href="#drills">More drills and thinking games →</a></p>` },
+        { id: 'games', label: 'Your games', html: `${leaksHtml()}${claudeHtml(c.username)}<p class="hint">Saved in this browser only.</p>` },
+      ])}
     </section>`;
   }
 
@@ -1771,12 +1768,11 @@ Keep it in plain words and only use figures from my games.`;
         </div>
       </div>
       ${aboutHtml(inp, false)}
-      ${planHtml(plan, false)}
-      ${extrasHtml(plan, inp)}
-      ${goalHtml()}
-      ${progressSummaryHtml(getData())}
-      ${backupCard()}
-      <p class="more-drills"><a class="btn" href="#drills">More drills and thinking games →</a></p>
+      ${tabbed('coach', [
+        { id: 'today', label: 'Today', html: `${planHtml(plan, false)}${extrasHtml(plan, inp)}` },
+        { id: 'add', label: 'Add a game', html: `${lastGameHtml()}${goalHtml()}` },
+        { id: 'progress', label: 'Progress', html: `${progressSummaryHtml(getData())}${backupCard()}<p class="more-drills"><a class="btn" href="#drills">More drills and thinking games →</a></p>` },
+        { id: 'games', label: 'Your games', html: `
       <div class="section-head"><h2 class="section-title">Your games</h2></div>
       <div class="row">
         <button class="btn" type="button" data-coach="refresh" ${rep.source === 'pgn' ? 'disabled' : ''}>Refresh with new games</button>
@@ -1819,6 +1815,8 @@ Keep it in plain words and only use figures from my games.`;
       <div class="section-head"><h2 class="section-title">Results by time control</h2></div>
       <dl class="stats">${Object.entries(a.byClass).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${pct(v.score)}</dd><p class="hint">${plural(v.n, 'game')}</p></div>`).join('')}</dl>
       <p class="hint">Data from chess.com's public API${rep.source === 'pgn' ? ' (here: your uploaded PGN)' : ''}. Saved in this browser only.</p>
+          ${leaksHtml()}` },
+      ])}
     </section>`;
   }
 
@@ -1989,7 +1987,7 @@ Keep it in plain words and only use figures from my games.`;
         renderReport();
         const m2 = document.getElementById('scan-msg');
         if (m2) m2.textContent = `Found ${plural(found.length, 'mistake')} in ${plural(c.mistakeStats.games, 'game')}; ${plural(added, 'new puzzle')} added${added ? ', and they join your review, 5 a day' : ''}.${stopRequested ? ' (Stopped early.)' : ''}`;
-        document.getElementById('coach-mistakes')?.scrollIntoView({ block: 'start' });
+        reveal('coach-mistakes');
       } catch (err) {
         busy = false;
         el.disabled = false;

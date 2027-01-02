@@ -1,3 +1,4 @@
+import { tabbed } from './tabs.js';
 // Tactical Weaknesses: puzzle sets grouped by the weakness they exploit, a
 // puzzle player (hint, solution, retry), and a setup board for adding your
 // own puzzles. Your own puzzles stay in this browser; they aren't published.
@@ -163,10 +164,11 @@ export function createTactics(ctx) {
       ${backupCard()}
       ${reviewHtml()}
       <p class="row"><a class="btn small primary" href="#daily">Daily challenge${dailyDone(getData()) ? ' ✓' : ''}</a><a class="btn small" href="#quick">5-minute session</a><a class="btn small" href="#warmup">Pre-game warm-up</a><a class="btn small ghost" href="#progress">Your progress →</a></p>
-      <ul class="rep-list" id="tac-sets"><li class="empty">Loading puzzles…</li></ul>
-
+      ${tabbed('tactics', [
+        { id: 'levels', label: 'Levels', html: '<ul class="rep-list" id="tac-sets"><li class="empty">Loading puzzles…</li></ul><div id="tac-after"></div>' },
+        { id: 'themes', label: 'Themes', html: '<div id="tac-themes"><p class="loading">Loading puzzles…</p></div>' },
+        { id: 'mine', label: `My puzzles${mine.length ? ` (${mine.length})` : ''}`, html: `
       <div class="section-head">
-        <h2 class="section-title">My puzzles</h2>
         <p class="hint">Puzzles you add are saved in this browser only and aren't published on the site, so this is the place for puzzles from your own books. They're included in your backup file.</p>
       </div>
       <div class="row">
@@ -186,6 +188,8 @@ export function createTactics(ctx) {
         <li><span>${esc(p.title || 'Untitled puzzle')}</span>
           <button class="btn ghost small" type="button" data-tac="delete" data-id="${esc(p.id)}">${s && s.confirm === p.id ? 'Confirm delete' : 'Delete'}</button></li>`).join('')}
       </ul>` : ''}
+` },
+      ])}
     </section>`;
 
     const list = document.getElementById('tac-sets');
@@ -210,20 +214,21 @@ export function createTactics(ctx) {
         </li>`;
       }).join('');
       const all = mixed(sets);
-      list.insertAdjacentHTML('afterend', `
-      <p class="drills-pointer">Spot pins and forks against the clock, finish off winning positions and more: <a href="#drills">drills are on the Drills tab →</a></p>
-      <div class="section-head"><h2 class="section-title">Practise by theme</h2>
-        <p class="hint">To work on one pattern. These tell you the theme up front; the levels above keep it hidden, like a real game.</p></div>
+      document.getElementById('tac-after').innerHTML = `<p class="hint credit">Puzzles from the <a href="https://database.lichess.org/#puzzles" target="_blank" rel="noopener">Lichess puzzle database</a> (public domain).</p>
+      <p class="drills-pointer">Spot pins and forks against the clock, finish off winning positions and more: <a href="#drills">drills are on the Drills tab →</a></p>`;
+      document.getElementById('tac-themes').innerHTML = `
+      <p class="hint">To work on one pattern. These tell you the theme up front; the Levels keep it hidden, like a real game.</p>
       <ul class="theme-grid">${Object.entries(WEAKNESSES).map(([id, w]) => {
         const ps = all.filter((p) => p.weakness === id);
         if (!ps.length) return '';
         const pr = progressFor(ps.map((p) => p.id));
         return `<li><a class="theme-card" href="#puzzles-theme-${id}"><strong>${esc(w.name)}</strong><span class="hint">${plural(ps.length, 'puzzle')} · ${pr.solved} solved</span></a></li>`;
-      }).join('')}</ul>`);
-      list.insertAdjacentHTML('afterend', `<p class="hint credit">Puzzles from the <a href="https://database.lichess.org/#puzzles" target="_blank" rel="noopener">Lichess puzzle database</a> (public domain).</p>`);
+      }).join('')}</ul>`;
     } catch {
       if (document.getElementById('tac-sets') === list) {
         list.innerHTML = "<li class=\"empty\">The puzzles couldn't be loaded. Check your connection and reload the page.</li>";
+        const th = document.getElementById('tac-themes');
+        if (th) th.innerHTML = "<p class=\"empty\">The puzzles couldn't be loaded. Check your connection and reload the page.</p>";
       }
     }
   }
