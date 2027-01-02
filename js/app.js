@@ -346,6 +346,10 @@ function route() {
     const [, id, n] = h.split('-');
     renderTrain(id, Number(n));
   }
+  else if (/^(fix|mix|learn)-[a-z0-9]+$/.test(h)) {
+    const [kind, id] = h.split('-');
+    renderTrain(id, null, kind);
+  }
   else if (h === 'train-all') renderTrain(null);
   else if (h.startsWith('train-')) renderTrain(h.slice(6));
   else renderHome();
@@ -877,14 +881,83 @@ function renderLines(id) {
 
 // ---------------------------------------------------------------- training
 
-function renderTrain(id, practiseIndex = null) {
+// ------------------------------------------------------------ after a session: keep going
+
+const commonStart = (a, b) => { let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; return i; };
+
+/** Lines you've gone wrong on most (times a position in them was missed), worst first. */
+function mistakeLines(rep, n = 5) {
+  return R.lines(rep)
+    // Still shaky (missed and not yet back on a long gap) counts far more than an old slip since put right.
+    .map((l) => ({ l, bad: l.userKeys.reduce((a, k) => { const c = rep.cards[k]; return a + (c && c.lapses ? c.lapses + (c.state !== 'review' || c.interval <= 7 ? 10 : 0) : 0); }, 0) }))
+    .filter((x) => x.bad > 0)
+    .sort((a, b) => b.bad - a.bad || a.l.order - b.l.order)
+    .slice(0, n)
+    .map((x) => x.l);
+}
+
+/** The next new lines to learn, picking ones that split off earliest from the lines you already know. */
+function freshLines(rep, n = BATCH) {
+  const all = R.lines(rep);
+  // Lines share their first moves, so "new" means a line with moves you haven't seen yet,
+  // other than the batch you're already working through.
+  const unseen = (l) => l.userKeys.some((k) => !rep.cards[k] || rep.cards[k].state === 'new');
+  const current = new Set(R.activeBatch(rep, BATCH).active.filter(unseen).map((l) => l.id));
+  const known = all.filter((l) => !unseen(l) || current.has(l.id));
+  const pool = all.filter((l) => unseen(l) && !current.has(l.id));
+  const out = [];
+  while (out.length < n && pool.length) {
+    let best = 0;
+    let bestSplit = Infinity;
+    pool.forEach((c, i) => {
+      const split = Math.max(0, ...known.map((k) => commonStart(c.moves, k.moves)));
+      if (split < bestSplit) { bestSplit = split; best = i; } // ties keep the more common line
+    });
+    const [pickLine] = pool.splice(best, 1);
+    out.push(pickLine);
+    known.push(pickLine);
+  }
+  return out;
+}
+
+/** A handful of lines you've learned, in random order. */
+function mixedLines(rep, n = 5) {
+  const done = R.lines(rep).filter((l) => R.lineStatus(rep, l) === 'memorised');
+  for (let i = done.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [done[i], done[j]] = [done[j], done[i]]; }
+  return done.slice(0, n);
+}
+
+const EXTRA_NAMES = { fix: 'Fix your mistakes', mix: 'Mixed practice', learn: 'Learn 3 more lines' };
+
+/** The three ways to keep going after a session on one repertoire (only those that apply). */
+function keepGoingHtml(rep, withLearn = true) {
+  const fix = mistakeLines(rep).length;
+  const learn = withLearn ? freshLines(rep).length : 0;
+  const mix = mixedLines(rep).length;
+  const btns = [
+    fix ? `<a class="btn" href="#fix-${rep.id}">Fix your mistakes <span class="muted">(${plural(fix, 'line')})</span></a>` : '',
+    learn ? `<a class="btn" href="#learn-${rep.id}">Learn ${learn === BATCH ? `${BATCH} more lines` : `the last ${plural(learn, 'line')}`}</a>` : '',
+    mix >= 2 ? `<a class="btn" href="#mix-${rep.id}">Mixed practice <span class="muted">(${plural(mix, 'line')})</span></a>` : '',
+  ].filter(Boolean);
+  return btns.length ? `<div class="block keep-going"><h3 class="label">Keep going</h3><div class="row">${btns.join('')}</div></div>` : '';
+}
+
+function renderTrain(id, practiseIndex = null, extra = null) {
   refreshDaily();
   if (id && !findRep(id)) return go('home');
   let practise = null;
+  let learnLines = null;
   if (practiseIndex !== null) {
     const all = R.lines(findRep(id));
     if (!all[practiseIndex]) return go(`lines-${id}`);
     practise = { index: practiseIndex, line: all[practiseIndex], total: all.length };
+  } else if (extra === 'fix' || extra === 'mix') {
+    const list = extra === 'fix' ? mistakeLines(findRep(id)) : mixedLines(findRep(id));
+    if (!list.length) { toast(extra === 'fix' ? 'No mistakes to fix in this repertoire.' : 'Learn a few lines first.'); return go(`train-${id}`); }
+    practise = { kind: extra, list, li: 0, index: 0, line: list[0], total: list.length };
+  } else if (extra === 'learn') {
+    learnLines = freshLines(findRep(id));
+    if (!learnLines.length) { toast('You have started every line in this repertoire.'); return go(`train-${id}`); }
   }
   const queue = id ? [id] : data.repertoires.filter(hasWork).map((r) => r.id);
   app.innerHTML = `
@@ -902,7 +975,7 @@ function renderTrain(id, practiseIndex = null) {
     line: [], lastMove: null, timer: null, emptyLines: 0, graded: 0, done: false,
     status: { title: '', text: '', tone: '' },
     stats: { reviewed: 0, correct: 0, learned: 0, lines: 0 },
-    practise, batch: null, newKeys: null,
+    practise, batch: null, newKeys: null, learnLines,
   };
   nextRepertoire();
 }
@@ -913,7 +986,12 @@ function nextRepertoire() {
   if (s.qi >= s.queue.length) return finish();
   s.rep = findRep(s.queue[s.qi]);
   s.emptyLines = 0;
-  if (!s.practise) {
+  if (s.learnLines) {
+    // Learn 3 more: these new lines, chosen to be different from the ones you know.
+    const newKeys = new Set(s.learnLines.flatMap((l) => l.userKeys.filter((k) => !s.rep.cards[k] || s.rep.cards[k].state === 'new')));
+    s.batch = { all: R.lines(s.rep), active: s.learnLines, newKeys };
+    s.newKeys = newKeys;
+  } else if (!s.practise) {
     // Fix this session's batch of lines so it stays at three until they're memorised.
     s.batch = R.activeBatch(s.rep, BATCH);
     s.newKeys = s.batch.newKeys;
@@ -1034,7 +1112,8 @@ function trainMove(m) {
   const now = Date.now();
   const key = s.key;
   logActivity(data, `train:${s.rep.id}`, 'train:any');
-  const wasTarget = s.practise ? isDue(s.rep.cards[key], now) : s.targets.has(key);
+  // Fix your mistakes and Mixed practice count every position you've learned, due or not.
+  const wasTarget = s.practise ? isDue(s.rep.cards[key], now) || Boolean(s.practise.kind && s.rep.cards[key] && s.rep.cards[key].state !== 'new') : s.targets.has(key);
   let title = 'Correct';
   let tone = 'good';
   if (s.intro) {
@@ -1104,6 +1183,21 @@ function endPractise() {
   const s = session;
   if (!s) return;
   s.awaiting = false;
+  const p = s.practise;
+  if (p.kind && p.li + 1 < p.list.length) {
+    // On to the next line in the set.
+    s.stats.lines++;
+    play('success');
+    setStatus('Line complete', 'Next line coming up.', 'done');
+    s.timer = setTimeout(() => {
+      if (session !== s) return;
+      p.li++;
+      p.index = p.li;
+      p.line = p.list[p.li];
+      startLine();
+    }, 900);
+    return;
+  }
   s.done = true;
   board.setArrows([]);
   play('success');
@@ -1148,7 +1242,7 @@ function renderTrainPanel() {
       <div><dt>Learned</dt><dd>${st.learned}</dd></div>
     </dl>`;
 
-  if (s.done && s.practise) {
+  if (s.done && s.practise && !s.practise.kind) {
     const { index, line, total } = s.practise;
     const name = R.lineName(s.rep, line);
     panel.innerHTML = `
@@ -1173,21 +1267,23 @@ function renderTrainPanel() {
     const single = s.queue.length === 1 ? s.queue[0] : null;
     const pool = single ? [findRep(single)].filter(Boolean) : data.repertoires;
     const moreLeft = pool.reduce((a, r) => a + R.activeBatch(r, BATCH).newKeys.size, 0);
-    const batchList = single && s.batch && s.batch.active.length ? `
+    const sessionLines = s.practise ? s.practise.list : s.batch ? s.batch.active : [];
+    const batchList = single && sessionLines.length ? `
       <div class="block">
         <h3 class="label">This session's lines</h3>
-        <ol class="line-list compact">${s.batch.active.map((l) => {
+        <ol class="line-list compact">${sessionLines.map((l) => {
           const st = R.lineStatus(s.rep, l);
           return `<li><span class="chip chip-${st}">${st === 'memorised' ? 'Memorised' : 'Still learning'}</span> ${esc(R.lineName(s.rep, l) || numbered(l.moves.slice(0, 6).join(' ')))}</li>`;
         }).join('')}</ol>
       </div>` : '';
     panel.innerHTML = `
       <a class="back" href="#home">← All repertoires</a>
-      <p class="eyebrow">Session complete</p>
+      <p class="eyebrow">${s.practise ? `${EXTRA_NAMES[s.practise.kind]} · complete` : 'Session complete'}</p>
       <h1 class="panel-title">${didSomething ? 'Done for now' : 'Nothing to train'}</h1>
       ${statsHtml}
       ${batchList}
       <p class="hint">${Number.isFinite(next) ? `Next review ${esc(when(next))}.` : 'Add more moves to keep training.'}</p>
+      ${single && findRep(single) ? keepGoingHtml(findRep(single), !moreLeft) : ''}
       <div class="row">
         ${moreLeft ? `<button class="btn primary" type="button" data-act="train" data-id="${single || ''}" ${single ? '' : 'data-all="1"'}>Next ${BATCH} lines</button>` : ''}
         ${single ? `<a class="btn" href="#lines-${single}">All lines</a>` : ''}
@@ -1200,7 +1296,7 @@ function renderTrainPanel() {
   const p = s.practise;
   const head = p
     ? `<a class="back" href="#lines-${s.rep.id}">← All lines</a>
-       <div class="panel-head"><p class="eyebrow">Practising line ${p.index + 1} of ${p.total}</p><h2 class="panel-title">${esc(R.lineName(s.rep, p.line) || s.rep.name)}</h2></div>`
+       <div class="panel-head"><p class="eyebrow">${p.kind ? `${EXTRA_NAMES[p.kind]} · line ${p.li + 1} of ${p.total}` : `Practising line ${p.index + 1} of ${p.total}`}</p><h2 class="panel-title">${esc(R.lineName(s.rep, p.line) || s.rep.name)}</h2></div>`
     : `<a class="back" href="#home">← All repertoires</a>
        <div class="panel-head">${sideChip(s.rep.color)}<h2 class="panel-title">${esc(s.rep.name)}</h2>
        ${s.batch && s.batch.active.length ? `<p class="hint">Memorising ${plural(s.batch.active.length, 'line')}: ${s.batch.active.map((l) => esc(R.lineName(s.rep, l) || numbered(l.moves.slice(0, 4).join(' ')))).join(' · ')}</p>` : ''}</div>`;

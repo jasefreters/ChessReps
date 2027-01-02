@@ -136,6 +136,10 @@ you miss come back sooner.
 - **Tabs** (`js/tabs.js`) on Coach, Drills, Tactics, Repertoires and Your
   progress. Each page remembers its last tab (key `book-moves:tabs`, apart
   from your saved work); links such as `#coach-lastgame` open the right tab.
+- **Keep going** (after a repertoire session): Fix your mistakes (the lines
+  you've missed most, still-shaky ones first), Learn 3 more lines (new lines
+  that split off earliest from the ones you know) and Mixed practice (5
+  learned lines at random). Routes `#fix-<id>`, `#learn-<id>`, `#mix-<id>`.
 - **How your game went on** (`js/gameline.js`): after a puzzle from your
   games, step through the next 20 moves actually played. New puzzles save
   them (`gameLine`, SAN); older ones are filled once from chess.com's public

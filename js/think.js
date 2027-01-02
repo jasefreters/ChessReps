@@ -1461,7 +1461,7 @@ export function createThink(ctx) {
       const r = it.result;
       body += status(r.shown ? 'bad' : r.first ? 'good' : 'done', r.shown ? 'Here is the solution' : r.first ? 'Solved, first try' : 'Solved', `${r.shown ? 'Look back through it and see why each move works.' : r.first ? 'No wrong moves, no hints.' : `${r.tries} wrong move${r.tries === 1 ? '' : 's'}${r.hint ? ', one hint' : ''}.`} ${r.shown ? '' : `${clock(r.ms)}. `}A new puzzle tomorrow.`);
     } else if (!it.prev || it.idx) {
-      body += status(flash === 'bad' ? 'bad' : flash === 'good' ? 'good' : 'ask', flash === 'bad' ? 'Not that one. Try again' : flash === 'good' ? 'Good. Keep going' : `${colorName(it.me)} to move`, 'Find the best move. Take your time: the clock is only for sharing.');
+      body += status(flash === 'bad' ? 'bad' : flash === 'good' ? 'good' : 'ask', flash === 'bad' ? 'Not that one. Try again' : flash === 'good' ? 'Good. Keep going' : `${colorName(it.me)} to move`, "Find the best move. Take your time: your time only shows when you're done, for sharing.");
     }
     const actions = it.done || it.prev
       ? `<div class="row dock-actions"><button class="btn primary" type="button" data-tk="daily-share">Share my result</button>${it.done ? '' : ''}</div>`
@@ -1565,6 +1565,8 @@ export function createThink(ctx) {
   }
 
   const GAP = [0, 150, 80, 40]; // how much worse the other choices are, by level (centipawns)
+  // ...and at most this much worse: a choice that just gives a piece away is no plan at all.
+  const MAXGAP = [0, 400, 250, 150];
 
   /** Each move's score for the side to move, checked one at a time. */
   async function scoreMoves(fen, moves, depth = 10) {
@@ -1625,8 +1627,8 @@ export function createThink(ctx) {
         if (!bm) continue;
         const bestCat = planCategory(c, bm) || 'other';
         const label = (m) => PLAN_NAMES[planCategory(c, m)] || (m.captured ? `Take on ${m.to}` : /[+#]/.test(m.san) ? 'Give check' : 'Improve a piece');
-        const others = shuffle(legal.filter((m) => m !== bm && planCategory(c, m) && planCategory(c, m) !== bestCat)).slice(0, 6);
-        const scored = (await scoreMoves(base.fen, others, 9)).filter((x) => x.v <= sc(best) - GAP[L]);
+        const others = shuffle(legal.filter((m) => m !== bm && planCategory(c, m) && planCategory(c, m) !== bestCat)).slice(0, 8);
+        const scored = (await scoreMoves(base.fen, others, 9)).filter((x) => x.v <= sc(best) - GAP[L] && x.v >= sc(best) - MAXGAP[L]);
         const byCat = new Map();
         for (const x of scored) { const k = planCategory(c, x.m); if (!byCat.has(k)) byCat.set(k, x); }
         const two = [...byCat.values()].slice(0, 2);

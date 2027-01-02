@@ -209,7 +209,8 @@ function explain(p,m,line){const s=p.s,f=FR(m),t=TO(m),pc=Math.abs(p.b[f]),capQ=
   else if(PR(m)&&lost<.8)good.push({w:18,txt:`Promotes to a ${NAMES[PR(m)]}`,sq:[t]});
   const saved=Object.keys(they0).map(Number).filter(q=>q===f?!they1[t]:!they1[q]&&p.b[q]===b0[q]);
   if(saved.length)good.push({w:5+Math.max(...saved.map(q=>they0[q])),txt:`Deals with a threat: ${op} could have won the ${list(saved.map(q=>nm(q,b0)))}`,sq:saved.map(q=>q===f?t:q)});
-  if(lost<.8){const fresh=Object.keys(mine1).map(Number).filter(q=>(mine1[q]>(mine0[q]||0)+.7)&&p.b[q]===b0[q]);
+  // Not after a check: with the king in check, recaptures look illegal and guarded pieces look free.
+  if(lost<.8&&!chk){const fresh=Object.keys(mine1).map(Number).filter(q=>(mine1[q]>(mine0[q]||0)+.7)&&p.b[q]===b0[q]);
     if(fresh.length)good.push({w:4+fresh.length,txt:fresh.length>1?`Attacks two or more things at once: the ${list(fresh.map(q=>nm(q)))}`:`Threatens to win the ${nm(fresh[0])}`,sq:fresh})}
   if(chk&&!left)good.push({w:3,txt:`Gives check, so ${op} must respond to it`,sq:[p.k[s>0?1:0]]});
   if(FL(m)===2)good.push({w:4,txt:'Castles: the king moves towards shelter and a rook joins in',sq:[t,t>f?t-1:t+1]});
