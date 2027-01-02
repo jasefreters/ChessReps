@@ -1641,7 +1641,7 @@ Keep it in plain words and only use figures from my games.`;
     </section>`;
   }
 
-  async function runAnalysis({ username, file }) {
+  async function runAnalysis({ username, file, auto = false }) {
     if (busy) return;
     busy = true;
     const msg = (t) => { const el = document.getElementById('coach-msg'); if (el) el.textContent = t; };
@@ -1683,15 +1683,24 @@ Keep it in plain words and only use figures from my games.`;
       renderReport();
     } catch (err) {
       busy = false;
+      if (auto) { toast("Couldn't reach chess.com. Your plan is unchanged; press Refresh with new games later."); return; }
       renderStart(err.message || 'Something went wrong. Try again.');
     }
   }
+
+  let autoRefreshed = false;
 
   function renderReport() {
     const c = coach();
     if (games) findLeaks(games);
     const rep = c.report;
     const a = rep.analysis;
+    // A chess.com plan saved before the recent-games rules (no game list): redo it once, by itself.
+    if (rep.source === 'chess.com' && !a.played && !autoRefreshed && c.username && navigator.onLine !== false) {
+      autoRefreshed = true;
+      toast('Updating your plan from your recent chess.com games…');
+      setTimeout(() => runAnalysis({ username: c.username, auto: true }), 0);
+    }
     const inp = reportInputs(rep);
     const plan = buildPlan(inp);
     const deltas = (k) => (rep.prevRatings && rep.prevRatings[k] && rep.ratings[k] !== rep.prevRatings[k] ? ` <span class="delta ${rep.ratings[k] > rep.prevRatings[k] ? 'up' : 'down'}">${rep.ratings[k] > rep.prevRatings[k] ? '+' : ''}${rep.ratings[k] - rep.prevRatings[k]}</span>` : '');
