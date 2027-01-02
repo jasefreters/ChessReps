@@ -1455,3 +1455,4 @@ dialog.summary .row { margin-top: 14px; }
 .tk-why-line:empty { display: none; }
 .tk-why-line .tk-line { margin: 0; font-family: var(--font-mono); font-size: 0.86rem; }
 .tk-why-line .hint { margin: 2px 0 0; }
+.dock-game { margin: 4px 0 0; font-size: 0.88rem; color: var(--ink); }

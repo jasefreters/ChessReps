@@ -94,14 +94,24 @@ function fromMine(p, i, n) {
 /** For a puzzle from your own games: the move you played there ({ from, to, san }), from the saved note. */
 function gameMoveOf(p) {
   if (!/^mistakes-/.test(p.setId || '')) return null;
-  const m = /^In the game you played (\S+) \(/.exec(p.pattern || '');
+  const m = /^In the game you played (\S+) \(([^)]*)\)(?:; (\S+) keeps (.+))?/.exec(p.pattern || '');
   if (!m) return null;
-  try { const mv = new Chess(p.fen).move(m[1]); return { from: mv.from, to: mv.to, san: mv.san }; } catch { return null; }
+  try {
+    const mv = new Chess(p.fen).move(m[1]);
+    return { from: mv.from, to: mv.to, san: mv.san, after: m[2], best: m[3] || '', keeps: m[4] || '' };
+  } catch { return null; }
+}
+
+/** The game's error in words, e.g. "You played Nc3 (+0.3 after it). Qxf7# keeps winning." */
+function gameErrorText(g) {
+  const words = (v) => (v === 'winning' ? 'winning' : v === 'losing' ? 'losing' : v);
+  return `You played ${g.san} (${words(g.after)} after it).${g.best ? ` ${g.best} keeps ${words(g.keeps)}.` : ''}`;
 }
 
 /** What to show once solved: the puzzle's own pattern name if it has one, else the weakness. */
 function weaknessOf(p) {
   const w = WEAKNESSES[p.weakness];
+  if (p.gameMove) return { name: gameErrorText(p.gameMove), text: '', game: true };
   if (p.pattern) return { name: p.pattern, text: w ? w.text : '' };
   return w ? { name: w.name, text: w.text } : null;
 }
@@ -387,7 +397,9 @@ export function createTactics(ctx) {
     if (uci !== s.p.line[s.idx] && !(last && test.isCheckmate())) {
       s.mistakes++;
       board.mark(mv.to, 'bad', 700);
-      setStatus(`${mv.san} isn't it`, 'Try again, or use Hint or Solution.', 'bad');
+      const g = s.idx === 0 && s.p.gameMove;
+      if (g && g.from === mv.from && g.to === mv.to) setStatus('The same move as in your game', `You played ${g.san} here in your game, and it left you at ${g.after}. There's a better move: try again.`, 'bad');
+      else setStatus(`${mv.san} isn't it`, 'Try again, or use Hint or Solution.', 'bad');
       return false;
     }
     s.chess.move(m);
@@ -829,7 +841,8 @@ export function createTactics(ctx) {
           <p class="status-text">${esc(s.status.text)}</p>
           ${s.done && s.why && !s.free ? `<p class="status-why">${esc(s.why)}</p>` : ''}
           ${s.done && !s.free && s.p && s.p.fen ? lookLink(solverFen(s.p), 'Piece strength and the top 3 moves') : ''}
-          ${s.done && weaknessOf(s.p) ? `<p class="dock-weakness">Weakness: <strong>${esc(weaknessOf(s.p).name)}</strong></p>` : ''}
+          ${s.done && s.p.gameMove ? `<p class="dock-game">In your game: <strong>${esc(gameErrorText(s.p.gameMove))}</strong></p>` : ''}
+          ${s.done && weaknessOf(s.p) && !s.p.gameMove ? `<p class="dock-weakness">Weakness: <strong>${esc(weaknessOf(s.p).name)}</strong></p>` : ''}
         </div>
         ${s.done && !s.free ? doneActions() : `<div class="row dock-actions">
           ${s.done
@@ -851,7 +864,7 @@ export function createTactics(ctx) {
       </div>
       ${s.done && weaknessOf(s.p) ? `
       <div class="weakness">
-        <p class="label">The weakness</p>
+        <p class="label">${weaknessOf(s.p).game ? 'In your game' : 'The weakness'}</p>
         <p class="weakness-name">${esc(weaknessOf(s.p).name)}</p>
         ${weaknessOf(s.p).text ? `<p class="hint">${esc(weaknessOf(s.p).text)}</p>` : ''}
       </div>` : ''}
