@@ -490,7 +490,7 @@ export function createCoach(ctx) {
     const look = { text: 'Middlegame look: study 3 positions', sub: mg ? 'piece strength and Stockfish\'s top 3, starting with one of your own mistakes' : 'paste a middlegame position from one of your games', href: mg ? lookHref(mg.fen) : '#drills', track: { key: 'look:study', n: 3 }, mins: 10 };
     const THINK_TASKS = {
       threat: { text: "What's the threat? 10 positions", sub: 'spot what your opponent wants before you move', n: 10, mins: 6 },
-      judge: { text: 'Good move or blunder? One round', sub: 'check a move before you play it', n: 10, mins: 5 },
+      judge: { text: 'Good move or bad move? One round', sub: 'check a move before you play it', n: 10, mins: 5 },
       plan: { text: 'Plan finder: 5 positions', sub: 'choose the plan in quiet positions', n: 5, mins: 6 },
       winning: { text: "Who's winning? 10 pairs", sub: 'judge a position at a glance', n: 10, mins: 5 },
       scan: { text: 'Blunder check: 10 positions', sub: 'see every capture and check before you move', n: 10, mins: 5 },

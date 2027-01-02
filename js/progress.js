@@ -73,7 +73,7 @@ export const BESTS = [
   { id: 'rating', name: 'Highest puzzle rating', get: (d) => Math.max(0, ...Object.values(d.history || {}).map((h) => h.r || 0)), show: (v) => String(v) },
   { id: 'lines', name: 'Line spotter round', get: (d) => ((d.drills || {}).lines || {}).best || 0, show: (v) => `${v} of 10` },
   { id: 'forks', name: 'Fork finder round', get: (d) => ((d.drills || {}).forks || {}).best || 0, show: (v) => `${v} of 10` },
-  { id: 'judge', name: 'Good move or blunder? round', get: (d) => { const b = ((d.drills || {}).judge || {}).bestRound; return b ? b.right * 1e6 + Math.max(0, 999999 - Math.round(b.ms / 1000)) : 0; }, show: (v, d) => { const b = d.drills.judge.bestRound; return `${b.right} of 10 in ${clockText(b.ms)}`; } },
+  { id: 'judge', name: 'Good move or bad move? round', get: (d) => { const b = ((d.drills || {}).judge || {}).bestRound; return b ? b.right * 1e6 + Math.max(0, 999999 - Math.round(b.ms / 1000)) : 0; }, show: (v, d) => { const b = d.drills.judge.bestRound; return `${b.right} of 10 in ${clockText(b.ms)}`; } },
   { id: 'guess', name: 'Guess the move game', get: (d) => ((d.drills || {}).guess || {}).bestScore || 0, show: (v) => `${v} of 30 points` },
   { id: 'winning', name: "Who's winning? level", get: (d) => (((d.drills || {}).winning || {}).tried ? ((d.drills || {}).winning || {}).best || 0 : 0), show: (v) => `level ${v} of 7` },
   { id: 'race', name: 'Endgame race level', get: (d) => (((d.drills || {}).race || {}).won ? ((d.drills || {}).race || {}).bestWon || 0 : 0), show: (v) => `level ${v}` },

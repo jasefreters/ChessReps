@@ -127,7 +127,8 @@ you miss come back sooner.
 - **Thinking games** (Drills, `js/think.js`, data in `data/think.json`):
   What's the threat?, Who's winning? (one position, White or Black; the lead
   gets smaller as you improve, and levels 1–3 use positions where the
-  material count points the right way), Good move or blunder?, Blindfold boards, Guess the move (60
+  material count points the right way), Good move or bad move? (bad moves cost 3.5 pawns or more; Show why plays
+  Stockfish's line), Blindfold boards, Guess the move (60
   strong Lichess games) and Plan finder. Each has levels: up after 3 right in
   a row, down after 2 wrong. Scores in `drills.<game>`. On phones the
   question and answers are pinned under the board (`.tk-dock`), with the

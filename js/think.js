@@ -1,7 +1,7 @@
 // Thinking games: training how you look at a position, not just tactics.
 //   What's the threat?     before your move, play the move your opponent is threatening
 //   Who's winning?         one position: is White or Black better? The lead gets smaller as you improve
-//   Good move or blunder?  judge one move, ✓ or ✗
+//   Good move or bad move? judge one move, ✓ or ✗; Show why plays Stockfish's line
 //   Blindfold boards       look, the pieces vanish, answer questions about the position
 //   Guess the move         play through a strong player's game, guessing their moves
 //   Plan finder            a quiet position and three plans: which does Stockfish back?
@@ -24,7 +24,7 @@ import { explainMove } from './why.js';
 export const THINK = {
   threat: { name: "What's the threat?", text: "Before every move, ask what your opponent wants. Play the move they're threatening, then see Stockfish's answer to it." },
   winning: { name: "Who's winning?", text: 'One position: say whether White or Black is better. The lead gets smaller as you get them right.' },
-  judge: { name: 'Good move or blunder?', text: "One move, one question: good or blunder? Check a move before you play it, the habit that saves games." },
+  judge: { name: 'Good move or bad move?', text: "One move, one question: good or bad? Check a move before you play it, the habit that saves games. Show why plays out Stockfish's line." },
   blind: { name: 'Blindfold boards', text: 'Study a position, then the pieces vanish. Answer questions about it from memory. Builds the board vision that stops blunders.' },
   guess: { name: 'Guess the move', text: "Play through a strong player's game from their side. Match their move or find one just as good." },
   plan: { name: 'Plan finder', text: 'A quiet position with no tactics. Three plans: pick the one Stockfish backs.' },
@@ -59,7 +59,7 @@ const fmt = (v) => (Math.abs(v) >= 2900 ? (v > 0 ? 'winning (mate)' : 'lost (mat
 const san = (fen, u) => { try { return new Chess(fen).move(uci(u)).san; } catch { return u; } };
 
 /** Max level for each game; you go up after 3 right in a row and down after 2 wrong in a row. */
-const MAX = { threat: 3, winning: 7, judge: 3, blind: 5, guess: 1, plan: 2, defend: 2, count: 5, race: 5, scan: 3, knight: 4, theirplan: 1, daily: 1, wopen: 3, wtrade: 3, wattack: 3, wcand: 3 };
+const MAX = { threat: 3, winning: 7, judge: 2, blind: 5, guess: 1, plan: 2, defend: 2, count: 5, race: 5, scan: 3, knight: 4, theirplan: 1, daily: 1, wopen: 3, wtrade: 3, wattack: 3, wcand: 3 };
 const GAPS = [0, 450, 300, 200, 130, 80, 50, 30]; // Who's winning: the smallest lead at each level (centipawns)
 const BLIND = [null, { n: 7, secs: 10 }, { n: 10, secs: 8 }, { n: 14, secs: 7 }, { n: 20, secs: 6 }, { n: 32, secs: 5 }];
 
@@ -394,15 +394,20 @@ export function createThink(ctx) {
     return d === 0 || (d > 0) === (it.ws > 0);
   }
 
-  // ------------------------------------------------------------ Good move or blunder?
+  // ------------------------------------------------------------ Good move or bad move?
 
   function nextJudge() {
-    const T = [0, 600, 350, 200][level('judge')];
+    // A bad move is a real blunder: it costs at least 6 pawns (level 1) or 3.5 (level 2). The costliest
+    // ones, and those that leave you worse off, come up most often.
+    const T = [0, 600, 350][level('judge')];
     const blunder = Math.random() < 0.5;
     const ok = (p) => p.alt && Math.abs(p.s) < 1500 && p.s > -300;
     let item;
     if (blunder) {
-      const p = pick(fresh(s.data.pos.filter((x) => ok(x) && x.s - x.altS >= T && x.s - x.altS < T * 2.5 + 400)));
+      const pool = fresh(s.data.pos.filter((x) => ok(x) && x.s - x.altS >= T && x.s - x.altS < T * 2.5 + 400));
+      const weight = (x) => (x.s - x.altS) * (x.altS <= -150 ? 2 : 1);
+      let r = Math.random() * pool.reduce((a, x) => a + weight(x), 0);
+      const p = pool.find((x) => (r -= weight(x)) <= 0) || pool[pool.length - 1];
       item = { p, move: p.alt, after: p.altS, good: false };
     } else {
       const pool = s.data.pos.filter((x) => ok(x));
@@ -412,6 +417,7 @@ export function createThink(ctx) {
     }
     s.seen.add(item.p.fen);
     s.item = item;
+    s.why = null;
     s.answered = false;
     if (!s.start || s.tried % 10 === 0) { s.start = Date.now(); s.roundRight = 0; }
     const b = new Board(document.getElementById('board'));
@@ -423,6 +429,55 @@ export function createThink(ctx) {
     s.tick = setInterval(() => { const t = document.getElementById('tk-clock'); if (t) t.textContent = clock(Date.now() - s.start); }, 1000);
   }
 
+  /** Show why: play the move, then Stockfish's best line after it (up to 6 moves), one move at a time. */
+  function judgeWhy() {
+    const it = s.item;
+    const tag = {};
+    s.why = { tag, busy: true, html: '<span class="spinner" aria-hidden="true"></span> Stockfish is working out the line…' };
+    judgePanel(s.lastChoice);
+    const start = new Chess(it.p.fen);
+    const first = start.move(uci(it.move));
+    const afterFen = start.fen();
+    analyse(afterFen, { depth: 14, movetime: 2500 }).then((r) => {
+      if (!s || !s.why || s.why.tag !== tag) return;
+      const c = new Chess(afterFen);
+      const moves = [first];
+      for (const u of (r.pv || []).slice(0, 6)) { try { moves.push(c.move(uci(u))); } catch { break; } }
+      const num = (fen) => { const f = fen.split(' '); return { n: Number(f[5]), w: f[1] === 'w' }; };
+      const t0 = num(it.p.fen);
+      const text = moves.map((m, i) => {
+        const w = t0.w ? i % 2 === 0 : i % 2 === 1;
+        const n = t0.n + Math.floor((i + (t0.w ? 0 : 1)) / 2);
+        return w ? `${n}. ${m.san}` : i === 0 ? `${n}... ${m.san}` : m.san;
+      }).join(' ');
+      const mat = (fen) => { let d = 0; for (const row of new Chess(fen).board()) for (const x of row) if (x) d += (x.color === it.p.turn ? 1 : -1) * V[x.type]; return d; };
+      const swing = mat(c.fen()) - mat(it.p.fen);
+      const mover = colorName(it.p.turn);
+      const outcome = c.isCheckmate() ? `${c.turn() === it.p.turn ? mover : colorName(other(it.p.turn))} wins by checkmate.`
+        : swing <= -2 ? `${mover} ends up ${-swing} points of material down.`
+        : swing >= 2 ? `${mover} ends up ${swing} points of material up.`
+        : it.good ? `${mover} keeps ${fmt(it.after)}.` : `Material is about even, but the position is worth ${fmt(it.after)} for ${mover}.`;
+      s.why.html = `<p class="tk-line"><strong>${esc(text)}</strong></p><p class="hint">${esc(outcome)}</p>`;
+      // Play it out on the board.
+      const b = boards[0];
+      const show = new Chess(it.p.fen);
+      b.setGame(new Chess(show.fen()));
+      b.setArrows([]);
+      let i = 0;
+      const step = () => {
+        if (!s || !s.why || s.why.tag !== tag) return;
+        if (i >= moves.length) { s.why.busy = false; s.why.done = true; judgePanel(s.lastChoice); return; }
+        const m = moves[i++];
+        show.move({ from: m.from, to: m.to, promotion: m.promotion });
+        b.setGame(new Chess(show.fen()), [m.from, m.to]);
+        b.setArrows(i < moves.length ? [{ from: moves[i].from, to: moves[i].to, kind: 'alt' }] : []);
+        s.timer = setTimeout(step, 1100);
+      };
+      judgePanel(s.lastChoice);
+      s.timer = setTimeout(step, 600);
+    }).catch(() => { if (s && s.why && s.why.tag === tag) { s.why = { html: "Stockfish couldn't work out the line on this device." }; judgePanel(s.lastChoice); } });
+  }
+
   const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`;
 
   function judgePanel(choice = null) {
@@ -432,8 +487,8 @@ export function createThink(ctx) {
     const inRound = (s.tried % 10) || (choice === null ? 0 : 10);
     let body;
     if (choice === null) {
-      body = status('ask', `${mover} plays ${esc(mv)}`, 'Good move or blunder?')
-        + `<div class="row dock-actions tk-judge"><button class="btn good-btn" type="button" data-tk="judge" data-v="good">✓ Good move</button><button class="btn bad-btn" type="button" data-tk="judge" data-v="bad">✗ Blunder</button></div>`;
+      body = status('ask', `${mover} plays ${esc(mv)}`, 'Good move or bad move?')
+        + `<div class="row dock-actions tk-judge"><button class="btn good-btn" type="button" data-tk="judge" data-v="good">✓ Good move</button><button class="btn bad-btn" type="button" data-tk="judge" data-v="bad">✗ Bad move</button></div>`;
     } else {
       const ok = (choice === 'good') === it.good;
       const best = san(it.p.fen, it.p.best);
@@ -441,6 +496,8 @@ export function createThink(ctx) {
         ? `${esc(mv)} keeps ${fmt(it.after)} for ${mover}${it.move === it.p.best ? ", and it's Stockfish's top choice" : `. Stockfish's top choice was ${esc(best)} (${fmt(it.p.s)})`}.`
         : `${esc(mv)} drops ${mover} from ${fmt(it.p.s)} to ${fmt(it.after)}. Better was ${esc(best)}.`;
       body = status(ok ? 'good' : 'bad', `${ok ? 'Right' : 'Not quite'}: ${it.good ? 'a good move' : 'a blunder'}`, text)
+        + `<div class="tk-why-line" id="tk-why-line">${s.why && s.why.html ? s.why.html : ''}</div>`
+        + `<div class="row dock-actions"><button class="btn" type="button" data-tk="judge-why" ${s.why && s.why.busy ? 'disabled' : ''}>${s.why && s.why.done ? 'Show again' : 'Show why'}</button>${s.why && s.why.done ? '<button class="btn ghost" type="button" data-tk="judge-reset">Back to the position</button>' : ''}</div>`
         + (inRound === 10 ? status('done', `Round done: ${s.roundRight} of 10 in ${clock(Date.now() - s.start)}`, s.roundRight >= 8 ? 'Sharp eyes.' : 'Before each move in your games, ask: what does this leave undefended?') + nextBtn('Another round') : nextBtn());
     }
     panel(`<p class="tk-clock">Question ${choice === null ? (s.tried % 10) + 1 : inRound} of 10 · <span id="tk-clock">${clock(Date.now() - (s.start || Date.now()))}</span></p>${body}`);
@@ -1718,7 +1775,15 @@ export function createThink(ctx) {
       score('judge', ok);
       if (!ok || !s.item.good) boards[0].setArrows([{ ...uci(s.item.move), kind: s.item.good ? 'learn' : 'answer' }, ...(s.item.good ? [] : [{ ...uci(s.item.p.best), kind: 'main' }])]);
       if (s.tried % 10 === 0) clearInterval(s.tick);
+      s.lastChoice = v;
       return judgePanel(v);
+    }
+    if (act === 'judge-why' && s.kind === 'judge' && s.answered && !(s.why && s.why.busy)) return judgeWhy();
+    if (act === 'judge-reset' && s.kind === 'judge' && s.answered) {
+      if (s.why) s.why.tag = {};
+      boards[0].setGame(new Chess(s.item.p.fen));
+      boards[0].setArrows([{ ...uci(s.item.move), kind: s.item.good ? 'learn' : 'answer' }, ...(s.item.good ? [] : [{ ...uci(s.item.p.best), kind: 'main' }])]);
+      return;
     }
     if (act === 'blind-hide' && s.kind === 'blind' && s.item.phase === 'look') return hideBlind();
     if (act === 'blind-ans' && s.kind === 'blind' && s.item.phase === 'ask') return blindAnswer(el.dataset.v);
