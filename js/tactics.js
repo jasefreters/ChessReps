@@ -2,6 +2,7 @@
 // puzzle player (hint, solution, retry), and a setup board for adding your
 // own puzzles. Your own puzzles stay in this browser; they aren't published.
 
+import { ownPuzzles } from './ownpuzzles.js';
 import { lookLink } from './look.js';
 import { dailyDone } from './think.js';
 import { Chess } from './chesslib.js';
@@ -249,6 +250,15 @@ export function createTactics(ctx) {
       name = 'Review · puzzles you missed';
       blurb = 'Puzzles you got wrong come back 1, 3 and 7 days later. Solve one first try and it moves to the next gap; miss it and it starts again tomorrow.';
       if (!puzzles.length) { toast('No missed puzzles are due today.'); return go('tactics'); }
+    } else if (/^own-[a-z]+(-l\d)?$/.test(setId)) {
+      // Your uploaded puzzles on one theme (the Coach plan links here): unsolved first, near your level first.
+      const [, th, lvId] = /^own-([a-z]+)(?:-(l\d))?$/.exec(setId);
+      const mine = ownPuzzles(getData(), th, LEVELS.find((l) => l.id === lvId) || null);
+      puzzles = mine.map((p, i) => fromMine(p, i, mine.length));
+      const w = WEAKNESSES[th];
+      name = `Your puzzles · ${w ? w.name : th}`;
+      blurb = 'From the puzzles you uploaded, unsolved ones first.';
+      if (!puzzles.length) { toast("You haven't uploaded any puzzles on this theme."); return go('tactics'); }
     } else if (setId === 'mine' || setId.startsWith('set-')) {
       const sid = setId === 'mine' ? null : setId.slice(4);
       const mine = getData().myPuzzles.filter((p) => !sid || p.setId === sid);

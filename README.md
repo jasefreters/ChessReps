@@ -52,7 +52,11 @@ you miss come back sooner.
   games or the last 30 days, whichever holds more. Every plan has a White and
   a Black opening: the one furthest below 50% (points over 3+ games), or, when
   none is losing, the one you play most ("keep it sharp"), plus an optional
-  next-weakest opening with no day of its own. The plan's openings are set up
+  next-weakest opening with no day of its own. A theme task ("Solve 10 pin
+  and skewer puzzles") becomes "Solve 5 of your own…" when 5 or more of
+  your uploaded puzzles on that theme are unsolved (`js/ownpuzzles.js`:
+  matched by the saved weakness, else words like pin, fork or mate in the
+  description; game-mistake puzzles excluded), at `#puzzles-own-<theme>`. The plan's openings are set up
   as repertoires automatically, and its tasks tick themselves when finished on the site
   (a daily activity log in `js/activity.js`, kept for two weeks); tasks done
   elsewhere, like a chess.com game, are ticked by hand.

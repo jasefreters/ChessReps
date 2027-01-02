@@ -3,6 +3,7 @@
 // uploaded PGN file. Everything is worked out in the browser; only a summary
 // and the plan's ticks are saved, in this browser.
 
+import { unsolvedOwn } from './ownpuzzles.js';
 import { lookHref } from './look.js';
 import { Chess } from './chesslib.js';
 import * as R from './repertoire.js';
@@ -497,7 +498,10 @@ export function createCoach(ctx) {
     };
     const think = (id) => ({ ...THINK_TASKS[id], href: `#drill-${id}`, track: { key: `think:${id}`, n: THINK_TASKS[id].n } });
     const [g1, g2 = 'judge'] = inp.thinking || ['threat', 'judge'];
-    const theme = (id, n) => ({ text: `Solve ${n} ${THEMES[id].short} puzzles`, sub: `Level ${lvlNum} · ${THEMES[id].name}`, href: `#puzzles-theme-${id}-${lvl.id}`, track: { key: `puzzles:theme-${id}-${lvl.id}`, n }, mins: n });
+    // Your own uploaded puzzles on the theme come first, when 5 or more are unsolved; otherwise the site's.
+    const theme = (id, n) => (unsolvedOwn(getData(), id) >= 5
+      ? { text: `Solve 5 of your own ${THEMES[id].short} puzzles`, sub: `from the puzzles you uploaded · ${THEMES[id].name}`, href: `#puzzles-own-${id}-${lvl.id}`, track: { key: `puzzles:own-${id}-${lvl.id}`, n: 5 }, mins: 5 }
+      : { text: `Solve ${n} ${THEMES[id].short} puzzles`, sub: `Level ${lvlNum} · ${THEMES[id].name}`, href: `#puzzles-theme-${id}-${lvl.id}`, track: { key: `puzzles:theme-${id}-${lvl.id}`, n }, mins: n });
     const drillFor = (id) => (THEMES[id].drill === 'lines' ? { text: 'Line spotter: one round', sub: 'spot the pins, against the clock', href: '#drill-lines', track: { key: 'drill:lines', n: 1 }, mins: 4 }
       : THEMES[id].drill === 'forks' ? { text: 'Fork finder: one round', sub: 'spot the forks, against the clock', href: '#drill-forks', track: { key: 'drill:forks', n: 1 }, mins: 4 } : theme(id, 10));
     const [t1, t2 = t1, t3 = t2] = themes;
